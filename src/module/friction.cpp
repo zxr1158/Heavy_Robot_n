@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "heavy_robot/module/friction.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "heavy_robot/algorithm/mecanum.h"
+
+namespace hr {
+
+namespace {
+
+float MagnitudeOrZero(float value)
+{
+	return std::isfinite(value) ? std::fabs(value) : 0.0F;
+}
+
+} // namespace
+
+void Friction::Configure(const FrictionConfig& config)
+{
+	config_ = config;
+	config_.speed_rpm = MagnitudeOrZero(config.speed_rpm);
+	config_.max_rpm = MagnitudeOrZero(config.max_rpm);
+	if (config_.max_rpm > 0.0F) {config_.speed_rpm = std::min(config_.speed_rpm, config_.max_rpm);}
+	for (float& direction : config_.direction) {direction = std::isfinite(direction) && direction < 0.0F ? -1.0F : 1.0F;}
+
+	config_.current_limit_a = MagnitudeOrZero(config.current_limit_a);
+	config_.integral_limit_a = MagnitudeOrZero(config.integral_limit_a);
+	config_.brake_current_a = MagnitudeOrZero(config.brake_current_a);
+	config_.brake_stop_rpm = MagnitudeOrZero(config.brake_stop_rpm);
+	config_.torque_limit_nm = MagnitudeOrZero(config.torque_limit_nm);
+	config_.torque_constant_nm_per_a = MagnitudeOrZero(config.torque_constant_nm_per_a);
+	if (config_.torque_limit_nm > 0.0F && config_.torque_constant_nm_per_a > 0.0F) 
+	{
+		config_.current_limit_a = std::min(config_.current_limit_a,config_.torque_limit_nm / config_.torque_constant_nm_per_a);
+	}
+
+	for (Pid& pid : speed_pid_) 
+	{
+		pid.Configure(config_.speed_gains, config_.current_limit_a,config_.integral_limit_a);
+	}
+}
+
+void Friction::Stop()
+{
+	for (Pid& pid : speed_pid_) {pid.Reset();}
+}
+
+bool Friction::Update(std::size_t wheel, std::uint32_t switch_position,const JointState& motor, float dt_s, float& current_a)
+{
+	current_a = 0.0F;
+	if (wheel >= speed_pid_.size()) {return false;}
+	Pid& pid = speed_pid_[wheel];
+	if (config_.speed_rpm <= 0.0F || !(dt_s > 0.0F) || !motor.valid ||
+	    !std::isfinite(motor.vel_rad_s)) {pid.Reset();return false;}
+
+	const float measured_rpm = motor.vel_rad_s * RpmPerRadPerSecond();
+
+	if (switch_position == config_.switch_position) 
+	{
+		const float target_rpm =config_.direction[wheel] * config_.speed_rpm;
+		const float current = pid.Step(target_rpm, measured_rpm, dt_s);
+		if (!std::isfinite(current)) {pid.Reset();return false;}
+		current_a = current;
+		return true;
+	}
+
+	pid.Reset();
+	if (config_.brake_current_a <= 0.0F ||std::fabs(measured_rpm) <= config_.brake_stop_rpm) 
+	{
+		return false;
+	}//如果轮速大于死区给予刹车
+	current_a = measured_rpm > 0.0F ? -config_.brake_current_a
+					: config_.brake_current_a;
+	return true;
+}
+
+} // namespace hr

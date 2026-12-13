@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#ifndef HEAVY_ROBOT_MODULE_PITCH_H_
+#define HEAVY_ROBOT_MODULE_PITCH_H_
+
+#include <atomic>
+#include <cstdint>
+
+#include "heavy_robot/algorithm/pid.h"
+#include "heavy_robot/model/robot_state.h"
+
+namespace hr {
+
+/* Targets and travel limits use the mechanism angle (encoder - offset_rad). */
+struct PitchConfig {
+	/* 摇杆满量程时的目标角速度 */
+	float stick_rate_rad_s = 1.5F;
+	/* 摇杆方向 */
+	float stick_sign = 1.0F;
+	/* 力矩方向 */
+	float torque_sign = 1.0F;
+	/*
+	 * 角度偏置。位置解码修正为 ±p_max 后重新换算：
+	 * 水平位读数 -0.17 rad，原始读数行程 -0.65 .. +0.12 rad，
+	 * 即机械行程 -0.48 .. +0.29 rad（约 44°）。
+	 */
+  float offset_rad = -0.17F;
+  float min_rad = -0.45F;   /* 实测 -0.48，留 0.03 rad 余量 */
+  float max_rad = 0.26F;    /* 实测 +0.29，留 0.03 rad 余量 */
+
+	/* Position -> rate -> torque cascade. */
+	float angle_kp = 15.0F;     /* rate target per rad of angle error */
+	float max_rate_rad_s = 6.0F;
+	PidGains rate_gains{3.0F, 0.8F, 0.0F};
+	/* 力矩上限 */
+	float max_torque_nm = 8.0F;
+	float rate_integral_nm = 1.0F;
+
+	/*
+	 * Gravity feedforward: signed torque needed to hold the arm at
+	 * gravity_level_rad. The torque follows cos(mech - level), so the
+	 * peak is at the horizontal and it falls to zero when the arm is vertical.
+	 * 0 disables the feedforward.
+	 */
+	float gravity_torque_nm = 0.5F;
+	float gravity_level_rad = 0.0F;
+
+	/*
+	 * A vision target is honoured while it is refreshed at least this often.
+	 * After the timeout the stick takes over again. 0 disables vision input.
+	 */
+	float vision_timeout_s = 0.2F;
+};
+
+class Pitch {
+public:
+	void Configure(const PitchConfig& config);
+	void Stop();
+	bool Armed() const { return armed_; }
+
+	/* May be called from the vision thread with a mechanism angle. */
+	void SetVisionTarget(float pitch_rad, bool valid);
+
+	/* Returns false with zero torque until armed or on invalid feedback. */
+	bool Update(float stick, const JointState& motor, float dt_s,
+		    float& torque_nm);
+
+private:
+	float ClampAngle(float mech_rad) const;
+
+	PitchConfig config_{};
+	Pid rate_pid_{};
+	float target_rad_ = 0.0F;
+	bool armed_ = false;
+
+	/* Vision input, written by another thread, read by the control loop. */
+	std::atomic<float> vision_target_rad_{0.0F};
+	std::atomic<std::uint32_t> vision_seq_{0U};
+	std::atomic<bool> vision_valid_{false};
+	std::uint32_t vision_seq_seen_ = 0U;
+	float vision_age_s_ = 0.0F;
+};
+
+} // namespace hr
+
+#endif // HEAVY_ROBOT_MODULE_PITCH_H_

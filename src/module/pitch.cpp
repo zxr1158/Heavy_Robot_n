@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "heavy_robot/module/pitch.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hr {
+
+namespace {
+
+float FiniteOr(float value, float fallback)
+{
+	return std::isfinite(value) ? value : fallback;
+}
+
+/* +1 / -1 only: the sign is multiplied into both feedback and torque. */
+float UnitSign(float value)
+{
+	return value < 0.0F ? -1.0F : 1.0F;
+}
+
+} // namespace
+
+void Pitch::Configure(const PitchConfig& config)
+{
+	config_ = config;
+	/* Calibration must not turn into NaN in the realtime loop. */
+	config_.stick_rate_rad_s = FiniteOr(std::fabs(config_.stick_rate_rad_s), 0.0F);
+	config_.stick_sign = UnitSign(FiniteOr(config_.stick_sign, 1.0F));
+	config_.offset_rad = FiniteOr(config_.offset_rad, 0.0F);
+	config_.min_rad = FiniteOr(config_.min_rad, 0.0F);
+	config_.max_rad = FiniteOr(config_.max_rad, 0.0F);
+	if (config_.min_rad > config_.max_rad) {std::swap(config_.min_rad, config_.max_rad);}
+	config_.torque_sign = UnitSign(FiniteOr(config_.torque_sign, 1.0F));
+	config_.angle_kp = FiniteOr(std::fabs(config_.angle_kp), 0.0F);
+	config_.max_rate_rad_s = FiniteOr(std::fabs(config_.max_rate_rad_s), 0.0F);
+	config_.max_torque_nm = FiniteOr(std::fabs(config_.max_torque_nm), 0.0F);
+	config_.rate_integral_nm =FiniteOr(std::fabs(config_.rate_integral_nm), 0.0F);
+	config_.gravity_torque_nm = FiniteOr(config_.gravity_torque_nm, 0.0F);
+	config_.gravity_level_rad =FiniteOr(config_.gravity_level_rad, 0.0F);
+	config_.vision_timeout_s =FiniteOr(std::fabs(config_.vision_timeout_s), 0.0F);
+
+	rate_pid_.Configure(config_.rate_gains, config_.max_torque_nm,config_.rate_integral_nm);
+	Stop();
+}
+
+void Pitch::Stop()
+{
+	rate_pid_.Reset();
+	target_rad_ = 0.0F;
+	armed_ = false;
+	vision_seq_seen_ = 0U;
+	vision_age_s_ = 0.0F;
+}
+
+void Pitch::SetVisionTarget(float pitch_rad, bool valid)
+{
+	if (!std::isfinite(pitch_rad)) 
+	{
+		valid = false;
+		pitch_rad = 0.0F;
+	}
+	/* Publish the new sample before updating the freshness counter. */
+	vision_target_rad_.store(pitch_rad, std::memory_order_relaxed);
+	vision_valid_.store(valid, std::memory_order_relaxed);
+	vision_seq_.fetch_add(1U, std::memory_order_release);
+}
+
+float Pitch::ClampAngle(float mech_rad) const
+{
+	return std::clamp(mech_rad, config_.min_rad, config_.max_rad);
+}
+
+bool Pitch:: Update(float stick, const JointState& motor, float dt_s,float& torque_nm)
+{
+	torque_nm = 0.0F;
+	if (!(dt_s > 0.0F) || !motor.valid || !std::isfinite(motor.pos_total_rad) ||
+	    !std::isfinite(motor.vel_rad_s)) {Stop();return false;}
+
+	/* ---编码输出 遥杆行程确认--- */
+	const float mech_rad = motor.pos_total_rad - config_.offset_rad;
+	stick = std::clamp(FiniteOr(stick, 0.0F), -1.0F, 1.0F);
+
+	if (!std::isfinite(mech_rad)) {Stop();return false;}
+
+    /*首次进入进行初始化*/
+	if (!armed_)
+	{
+		rate_pid_.Reset();
+		if (stick != 0.0F) {return false;}
+		target_rad_ = ClampAngle(mech_rad);
+		armed_ = true;
+	}
+
+	/* ---视觉端数据抓取--- */
+	const std::uint32_t seq = vision_seq_.load(std::memory_order_acquire);
+
+	if (seq != vision_seq_seen_) 
+	{
+		vision_seq_seen_ = seq;
+		vision_age_s_ = 0.0F;
+	} else 
+	{
+		vision_age_s_ += dt_s;
+	}
+
+	const bool vision_active =
+		config_.vision_timeout_s > 0.0F &&
+		vision_valid_.load(std::memory_order_relaxed) &&
+		vision_age_s_ <= config_.vision_timeout_s;
+
+	float target;
+	if (vision_active) 
+	{
+		target = ClampAngle(vision_target_rad_.load(std::memory_order_relaxed));
+	} 
+	else 
+	{
+		const float delta = config_.stick_sign * stick *config_.stick_rate_rad_s * dt_s;
+		target = ClampAngle(target_rad_ + delta);
+	}
+
+	if (!std::isfinite(target))
+	{
+		Stop();
+		return false;
+	}
+	target_rad_ = target;
+
+	/* ---(角度由遥杆积分)角度误差-->速度目标-->力矩输出--- */
+	const float sign = config_.torque_sign;
+	const float error = sign * (target - mech_rad);
+	const float stick_rate = vision_active ? 0.0F: sign * config_.stick_sign * stick *config_.stick_rate_rad_s;
+	const float rate_target = std::clamp(config_.angle_kp * error + stick_rate,-config_.max_rate_rad_s, config_.max_rate_rad_s);
+	const float pid_torque =rate_pid_.Step(rate_target, sign * motor.vel_rad_s, dt_s);
+	/*重力补偿*/
+	const float gravity =config_.gravity_torque_nm * std::cos(mech_rad - config_.gravity_level_rad);
+	float torque = pid_torque + gravity;
+
+	if (config_.max_torque_nm > 0.0F)
+	{
+		torque = std::clamp(torque, -config_.max_torque_nm,config_.max_torque_nm);
+	}
+	if (!std::isfinite(torque)) {Stop();return false;}
+
+	torque_nm = torque;
+	return true;
+}
+
+} // namespace hr

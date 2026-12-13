@@ -1,0 +1,99 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * The drive board's chassis, gimbal yaw, feed wheel and gantry control.
+ *
+ *   RobotState -> RemoteTask            (task/)
+ *              -> Chassis module        (module/)  -> wheel rpm targets
+ *                 (rotates the head-frame sticks by the yaw joint's angle)
+ *              -> wheel speed PID                  -> current, A
+ *              -> Gimbal module         (module/)  -> torque, N*m
+ *              -> Trigger module        (module/)  -> torque while the task
+ *                                                     says feed, cut above
+ *                                                     the motor speed limit
+ *              -> MotorOutput (one word per wire slot)
+ *   Gantry commands -> Gantry module -> lift slots in the same MotorOutput
+ *
+ * The chain is dispatched through the board's MotorRole table, so the motors
+ * may sit wherever its frame wants: the gimbal yaw is whatever slot is
+ * Role::GimbalYaw, and the wheel PIDs follow the Role::ChassisWheel slots in
+ * order. Slots with no module yet stay zero.
+ *
+ * It owns no transport and no timing. The pieces are injected through
+ * RobotControlConfig so the behaviour can change without touching the wire
+ * layer, and each module can be swapped without touching the others.
+ */
+
+#ifndef HEAVY_ROBOT_CONTROL_ROBOT_CONTROL_H_
+#define HEAVY_ROBOT_CONTROL_ROBOT_CONTROL_H_
+
+#include <array>
+
+#include "heavy_robot/algorithm/pid.h"
+#include "heavy_robot/control/board_control.h"
+#include "heavy_robot/module/chassis.h"
+#include "heavy_robot/module/gantry.h"
+#include "heavy_robot/module/gimbal.h"
+#include "heavy_robot/module/heading_follow.h"
+#include "heavy_robot/module/trigger.h"
+#include "heavy_robot/task/remote_task.h"
+
+namespace hr {
+
+struct RobotControlConfig {
+	RemoteTaskConfig remote{};
+	ChassisConfig chassis{};
+	GimbalConfig gimbal{};
+	TriggerConfig trigger{};
+	/* Chassis follows the head: needs gimbal.mode == Cascade (IMU). */
+	HeadingFollowConfig follow{};
+	PidGains wheel_speed{0.01F, 0.02F, 0.0F};
+	float wheel_current_limit_a = 20.0F;
+	float wheel_integral_limit_a = 10.0F;
+	GantryConfig gantry{};
+};
+
+class RobotControl final : public BoardControl {
+public:
+	RobotControl(const RobotControlConfig& config = RobotControlConfig{},const MotorRole* roles = nullptr,std::size_t role_count = 0U);
+	void Configure(const RobotControlConfig& config, const MotorRole* roles,std::size_t role_count);
+	// Reset normal motion controllers while preserving any gantry load hold.
+	void Reset() override;
+	void Step(const RobotState& state, MotorOutput& out) override;
+
+	bool Armed() const override { return task_.armed(); }
+	const GantryStatus& GetGantryStatus() const { return gantry_.Status(); }
+
+	/* Drive-board diagnostics; not part of the shared BoardControl face. */
+	const WheelTarget& Wheels() const { return wheels_; }
+	/* Slot driven by chassis wheel `index`, or kNoSlot on this board. */
+	std::size_t WheelSlot(std::size_t index) const
+	{
+		return index < wheel_count_ ? wheel_slots_[index] : kNoSlot;
+	}
+	float GimbalTorque() const { return gimbal_torque_; }
+
+private:
+	RobotControlConfig config_{};
+	RemoteTask task_{};
+	Chassis chassis_{};
+	Gimbal gimbal_{};
+	Trigger trigger_{};
+	Gantry gantry_{};
+	HeadingFollow follow_{};
+	std::array<Pid, kChassisWheelCount> wheel_pid_{};
+	TaskOutput targets_{};
+	WheelTarget wheels_{};
+	/* Slot roles and the slots they resolved to. */
+	std::array<MotorRole, wire::kMaxMotorSlots> roles_{};
+	std::size_t role_count_ = 0U;
+	std::array<std::size_t, kChassisWheelCount> wheel_slots_{};
+	std::size_t wheel_count_ = 0U;
+	std::size_t gimbal_slot_ = kNoSlot;
+	std::size_t trigger_slot_ = kNoSlot;
+	float gimbal_torque_ = 0.0F;
+};
+
+} // namespace hr
+
+#endif // HEAVY_ROBOT_CONTROL_ROBOT_CONTROL_H_

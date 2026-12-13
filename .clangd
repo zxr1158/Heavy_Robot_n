@@ -1,0 +1,4 @@
+# clangd picks the CMake-generated database from the build directory.
+# The compile_commands.json symlink in the project root points to the same file.
+CompileFlags:
+  CompilationDatabase: build

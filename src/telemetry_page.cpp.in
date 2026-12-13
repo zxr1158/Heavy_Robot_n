@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "heavy_robot/telemetry.h"
+
+namespace hr {
+
+std::string_view TelemetryServer::DashboardHtml()
+{
+	static constexpr char page[] = R"HR_HTML(@TELEMETRY_PAGE_HTML@)HR_HTML";
+	return {page, sizeof(page) - 1U};
+}
+
+} // namespace hr
