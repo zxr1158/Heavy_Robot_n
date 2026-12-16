@@ -17,6 +17,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TELEMETRY_PAGE
 file(READ "${TELEMETRY_PAGE}" TELEMETRY_PAGE_HTML)
 configure_file(src/telemetry_page.cpp.in generated/telemetry_page.cpp @ONLY)
 
+add_subdirectory(ipc)
+
 # IgH EtherCAT master (userspace library). Default install prefix is /usr/local.
 find_path(ECRT_INCLUDE_DIR ecrt.h HINTS /usr/local/include /usr/include)
 find_library(ETHERCAT_LIBRARY NAMES ethercat HINTS /usr/local/lib /usr/lib)
@@ -73,6 +75,7 @@ target_include_directories(heavy_robot_core PUBLIC
 target_compile_definitions(heavy_robot_core PUBLIC _GNU_SOURCE)
 target_compile_options(heavy_robot_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(heavy_robot_core PUBLIC
+  posix_mailbox
   ${ETHERCAT_LIBRARY}
   Threads::Threads
   m
@@ -84,6 +87,10 @@ target_compile_options(heavy_robot PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(imu_test tests/imu_test.cpp)
+  target_link_libraries(imu_test PRIVATE heavy_robot_core)
+  add_test(NAME imu_test COMMAND imu_test)
+
   add_executable(gantry_test tests/gantry_test.cpp)
   target_link_libraries(gantry_test PRIVATE heavy_robot_core)
   target_compile_options(gantry_test PRIVATE -Wall -Wextra -Wpedantic)

@@ -20,6 +20,7 @@
 #include "heavy_robot/gateway/slave_channel.h"
 #include "heavy_robot/model/robot_state.h"
 #include "heavy_robot/shared_state.h"
+#include "mailbox.h"
 
 namespace {
 
@@ -96,6 +97,11 @@ LauncherControl* CyclicWorker::Launcher() const
 		}
 	}
 	return nullptr;
+}
+
+void CyclicWorker::SetVisionMailbox(ipc::Mailbox* mailbox)
+{
+	vision_ = mailbox;
 }
 
 CyclicWorker::~CyclicWorker()
@@ -200,12 +206,14 @@ void CyclicWorker::Run()
 	std::array<MotorOutput, kMaxSlaves> motor_outputs{};
 	std::array<std::array<MotorCommand, wire::kMaxMotorSlots>,kMaxSlaves> manual{};
 	std::array<gateway::SlaveChannel, kMaxSlaves> channels{};
-	GantrySupport gantry_support{};
-	GantryRequest gantry_request_processed = GantryRequest::None;
 	std::size_t drive_board = master_.slave_count();
+	std::size_t yaw_board = master_.slave_count();
+	std::size_t yaw_slot = kMaxJoints;
+	std::size_t pitch_board = master_.slave_count();
+	std::size_t pitch_slot = kMaxJoints;
+	std::uint32_t vision_sequence = 0U;
 	bool control_was_on = false;
 	bool remote_was_enabled = false;
-	std::uint64_t remote_enabled_since_ns = 0U;
 	ec_domain_state_t domain_state{};
 	ec_master_state_t master_state{};
 	struct timespec wakeup {};
@@ -225,6 +233,19 @@ void CyclicWorker::Run()
 		channels[s].Configure(instance.bindings, instance.binding_count,
 				      master_.runtime(s).motor_count,
 				      instance.sensor_source);
+		for (std::size_t m = 0U;
+		     m < instance.motor_role_count && m < kMaxJoints; ++m) {
+			if (instance.motor_roles[m] == MotorRole::GimbalYaw &&
+			    yaw_board == master_.slave_count()) {
+				yaw_board = s;
+				yaw_slot = m;
+			}
+			if (instance.motor_roles[m] == MotorRole::Pitch &&
+			    pitch_board == master_.slave_count()) {
+				pitch_board = s;
+				pitch_slot = m;
+			}
+		}
 	}
 
 	clock_gettime(CLOCK_MONOTONIC, &wakeup);
@@ -332,22 +353,17 @@ void CyclicWorker::Run()
 				state.imu = ImuState{};
 				state.robot_enabled = false;
 			}
+			state.trigger_active = drive_board < master_.slave_count() &&
+				robot_states[drive_board].trigger_active;
 		}
 		/*--------------*/
 
 		/* Pick up the console's manual commands for this cycle. */
-		GantryRequest gantry_request = GantryRequest::None;
 		bool control_on = control_was_on;
 		if (shared_.mutex.try_lock()) 
 		{
 			manual = shared_.manual;
 			control_on = control_enabled_.load(std::memory_order_relaxed);
-			if (gantry_request_processed == GantryRequest::None) {
-				gantry_request = shared_.gantry_request;
-			}
-			if (shared_.gantry_support.received_ns <= now_ns) {
-				gantry_support = shared_.gantry_support;
-			}
 			shared_.mutex.unlock();
 		}
 
@@ -360,23 +376,80 @@ void CyclicWorker::Run()
 			control_was_on = control_on;
 		}
 
+		/*
+		 * Feed a new vision target to the controllers before they step. The
+		 * sequence only changes when the peer publishes, so a stalled vision
+		 * process lets the modules' own timeout hand control back to the stick.
+		 */
+		if (vision_ != nullptr) {
+			ipc::protocol::VisionCommand command{};
+			std::uint32_t sequence = 0U;
+			if (vision_->ReadCommand(command, sequence) &&
+			    sequence != vision_sequence) {
+				vision_sequence = sequence;
+				for (std::size_t s = 0U;s < master_.slave_count() && s < kMaxSlaves; ++s) {
+					if (controls_[s] == nullptr) {continue;}
+					if (master_.instance(s).kind == BoardKind::Launcher) {
+						static_cast<LauncherControl*>(controls_[s].get())
+							->SetVisionTarget(command.pitch_rad,
+									  command.pitch_valid != 0U);
+					} else {
+						static_cast<RobotControl*>(controls_[s].get())
+							->SetVisionYawTarget(command.yaw_rad,
+									     command.yaw_valid != 0U);
+					}
+				}
+			}
+		}
+
 		for (std::size_t s = 0U; s < master_.slave_count(); ++s) {
 			RobotState& state = robot_states[s];
 			MotorOutput& output = motor_outputs[s];
 			state.control_on = control_on;
-			if (s == drive_board) {
-				state.gantry_request = gantry_request;
-				state.gantry_support = gantry_support;
-			}
 
 			if (stopping || controls_[s] == nullptr) {
 				output = MotorOutput{};
+				robot_states[s].trigger_active = false;
 				continue;
 			}
 			controls_[s]->Step(state, output);
-			if (s == drive_board && gantry_request != GantryRequest::None) {
-				gantry_request_processed = gantry_request;
+		}
+		if (drive_board < master_.slave_count() && controls_[drive_board] != nullptr) {
+			robot_states[drive_board].trigger_active = !stopping &&
+				static_cast<RobotControl*>(controls_[drive_board].get())->TriggerActive();
+		}
+
+		/* Publish motor state and IMU attitude for the vision process. */
+		if (vision_ != nullptr) {
+			ipc::protocol::RobotToVision out{};
+			out.timestamp_ns = static_cast<std::int64_t>(now_ns);
+			const auto copy_motor =
+				[&](ipc::protocol::MotorState& dst, std::size_t board,
+				    std::size_t slot) {
+					if (board >= master_.slave_count() ||
+					    slot >= kMaxJoints) {
+						return;
+					}
+					const RobotState& state = robot_states[board];
+					if (slot >= state.joint_count) {return;}
+					const JointState& joint = state.joints[slot];
+					dst.pos_rad = joint.pos_rad;
+					dst.pos_total_rad = joint.pos_total_rad;
+					dst.vel_rad_s = joint.vel_rad_s;
+					dst.torque_nm = joint.torque_nm;
+					dst.valid = joint.valid ? 1U : 0U;
+				};
+			copy_motor(out.yaw, yaw_board, yaw_slot);
+			copy_motor(out.pitch, pitch_board, pitch_slot);
+			if (drive_board < master_.slave_count()) {
+				const ImuState& imu = robot_states[drive_board].imu;
+				out.imu_quat.w = imu.quat_w;
+				out.imu_quat.x = imu.quat_x;
+				out.imu_quat.y = imu.quat_y;
+				out.imu_quat.z = imu.quat_z;
+				out.imu_quat.valid = imu.valid ? 1U : 0U;
 			}
+			vision_->PublishState(out);
 		}
 
 		/*
@@ -387,9 +460,6 @@ void CyclicWorker::Run()
 		const bool send_commands =stopping || cycle_index % kCommandDivider == 0U;
 		const bool remote_enabled = drive_board < master_.slave_count() && robot_states[drive_board].robot_enabled;
 		const bool remote_disabled_now = remote_was_enabled && !remote_enabled;
-		if (remote_enabled && !remote_was_enabled) {
-			remote_enabled_since_ns = now_ns;
-		}
 		remote_was_enabled = remote_enabled;
 
 		++cycle_index;
@@ -415,10 +485,9 @@ void CyclicWorker::Run()
 					if (!IsGantryMotor(instance.motor_roles[m])) {
 						continue;
 					}
-					if (!remote_enabled ||
-					    (use_manual && manual[s][m].issued_ns < remote_enabled_since_ns)) {
+					if (!remote_enabled || use_manual) {
 						output.command[m] = 0.0F;
-						output.inhibited.set(m, !remote_enabled);
+						output.inhibited.set(m);
 					}
 				}
 			}
@@ -433,12 +502,6 @@ void CyclicWorker::Run()
 		/* Publish the decoded state, the decision and the raw images. */
 		if (shared_.mutex.try_lock()) 
 		{
-			if (gantry_request_processed != GantryRequest::None) {
-				if (shared_.gantry_request == gantry_request_processed) {
-					shared_.gantry_request = GantryRequest::None;
-				}
-				gantry_request_processed = GantryRequest::None;
-			}
 			for (std::size_t s = 0U; s < master_.slave_count();
 			     ++s) {
 				EcatMaster::SlaveRuntime& runtime =

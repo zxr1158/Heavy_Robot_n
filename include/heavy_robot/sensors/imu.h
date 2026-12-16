@@ -25,12 +25,14 @@
 
 namespace hr::sensors {
 
+// Gateway ACC_RANGE 0x02, measured in Heavy_Robot-HPM5E31/Device/IMU/icm42688.c.
 constexpr float kImuAccelLsbPerG = 2048.0F;
 constexpr float kImuGyroLsbPerDps = 16.4F;
 constexpr float kImuTempLsbPerC = 512.0F;
 constexpr float kImuTempOffsetC = 23.0F;
 
-struct ImuSample {
+struct ImuSample 
+{
 	float accel_g[3]{};
 	float gyro_dps[3]{};
 	float temperature_c = 0.0F;

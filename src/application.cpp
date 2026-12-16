@@ -19,7 +19,9 @@
 #include <sys/mman.h>
 
 #include "heavy_robot/command.h"
+#include "heavy_robot/control/launcher_control.h"
 #include "heavy_robot/topology.h"
+#include "mailbox.h"
 
 namespace {
 
@@ -127,6 +129,16 @@ int Application::Run()
 	command::PrintHelp(std::cout, master_.slave_count(),
 			   options_.limits);
 
+	try {
+		vision_mailbox_ = std::make_unique<ipc::Mailbox>(
+			ipc::protocol::shm_name, ipc::Mailbox::Role::owner);
+		cyclic_.SetVisionMailbox(vision_mailbox_.get());
+		std::cout << "Vision IPC: " << ipc::protocol::shm_name << '\n';
+	} catch (const std::exception& e) {
+		std::fprintf(stderr, "WARNING: vision IPC disabled: %s\n",
+			     e.what());
+	}
+
 	if (!cyclic_.Start()) {return EXIT_FAILURE;}
 	if (!printer_.Start()) 
 	{
@@ -161,6 +173,7 @@ int Application::Run()
 			config.slave_count = options_.display_slaves;
 		}
 		config.snapshot = &Application::SnapshotCallback;
+		config.vision_target = &Application::VisionTargetCallback;
 		config.context = this;
 		std::string error;
 		if (!telemetry_.Start(config, error)) 
@@ -193,11 +206,23 @@ void Application::SnapshotCallback(void* context,
 	auto* application = static_cast<Application*>(context);
 	std::lock_guard<std::mutex> lock(application->shared_.mutex);
 
+	snapshot.gantry = application->shared_.gantry_status;
 	snapshot.slave_count =
 		static_cast<std::uint32_t>(application->master_.slave_count());
 	for (std::size_t s = 0U; s < application->master_.slave_count();
 	     ++s) {
 		snapshot.slaves[s] = application->shared_.snapshots[s];
+	}
+}
+
+void Application::VisionTargetCallback(void* context, float pitch_rad,
+				       bool valid)
+{
+	auto* application = static_cast<Application*>(context);
+	LauncherControl* launcher = application->cyclic_.Launcher();
+
+	if (launcher != nullptr) {
+		launcher->SetVisionTarget(pitch_rad, valid);
 	}
 }
 
@@ -305,11 +330,9 @@ void Application::ConsoleLoop()
 		}
 
 		std::string error;
-		GantryRequest gantry_request = GantryRequest::None;
-		unsigned int gantry_support = 0U;
 		const Action action = command::ParseLine(
 			line, targets.data(), master_.slave_count(),
-			options_.limits, error, gantry_request, gantry_support);
+			options_.limits, error);
 
 		switch (action) {
 		case Action::Command:
@@ -334,8 +357,8 @@ void Application::ConsoleLoop()
 		case Action::ControlOff:
 			{
 				std::lock_guard<std::mutex> lock(shared_.mutex);
-				if (shared_.gantry_request != GantryRequest::None || shared_.gantry_status.OwnsAxes()) {
-					std::cout << "ERROR: release the gantry before ctl off\n";
+				if (shared_.gantry_status.CanOutput()) {
+					std::cout << "ERROR: disable motion with the remote before ctl off\n";
 					break;
 				}
 				shared_.manual = {};
@@ -343,36 +366,12 @@ void Application::ConsoleLoop()
 			}
 			std::cout << "Control loop off; motor commands are zero\n";
 			break;
-		case Action::Gantry:
-			{
-				std::string invalid;
-				const char* result = "Gantry request queued; use gantry status for the result";
-				{
-					std::lock_guard<std::mutex> lock(shared_.mutex);
-					if (!cyclic_.ControlEnabled()) {
-						result = "ERROR: gantry requires ctl on";
-					} else if (!shared_.gantry_status.configured) {
-						invalid = "ERROR: gantry is disabled or config is invalid: ";
-						invalid += shared_.gantry_status.request_result;
-						result = invalid.c_str();
-					} else if (shared_.gantry_request != GantryRequest::None &&
-						   gantry_request != GantryRequest::Stop) {
-						result = "ERROR: a gantry request is pending";
-					} else {
-						shared_.gantry_request = gantry_request;
-					}
-				}
-				std::cout << result << '\n';
-			}
-			break;
 		case Action::GantryStatus:
 			{
 				GantryStatus status;
-				bool pending;
 				{
 					std::lock_guard<std::mutex> lock(shared_.mutex);
 					status = shared_.gantry_status;
-					pending = shared_.gantry_request != GantryRequest::None;
 				}
 				std::cout << "gantry state=" << GantryStateName(status.state)
 					  << " configured=" << status.configured
@@ -392,20 +391,7 @@ void Application::ConsoleLoop()
 					  << status.velocity_mm_s[1] << ',' << status.velocity_mm_s[2]
 					  << ',' << status.velocity_mm_s[3]
 					  << " feedback_mask=" << status.feedback_mask
-					  << " result=" << (pending ? "pending" : status.request_result) << '\n';
-			}
-			break;
-		case Action::GantrySupport:
-			{
-				timespec now{};
-				if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
-					std::cout << "ERROR: failed to timestamp gantry support\n";
-					break;
-				}
-				std::lock_guard<std::mutex> lock(shared_.mutex);
-				shared_.gantry_support = {gantry_support,
-					static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL +
-					static_cast<std::uint64_t>(now.tv_nsec)};
+					  << " result=" << status.request_result << '\n';
 			}
 			break;
 		case Action::Help:
@@ -415,8 +401,8 @@ void Application::ConsoleLoop()
 		case Action::Quit:
 			{
 				std::lock_guard<std::mutex> lock(shared_.mutex);
-				if (shared_.gantry_request != GantryRequest::None || shared_.gantry_status.OwnsAxes()) {
-					std::cout << "ERROR: release the gantry before quitting\n";
+				if (shared_.gantry_status.CanOutput()) {
+					std::cout << "ERROR: disable motion with the remote before quitting\n";
 					break;
 				}
 			}

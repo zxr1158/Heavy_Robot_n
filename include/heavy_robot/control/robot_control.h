@@ -28,6 +28,7 @@
 #define HEAVY_ROBOT_CONTROL_ROBOT_CONTROL_H_
 
 #include <array>
+#include <optional>
 
 #include "heavy_robot/algorithm/pid.h"
 #include "heavy_robot/control/board_control.h"
@@ -48,6 +49,7 @@ struct RobotControlConfig {
 	/* Chassis follows the head: needs gimbal.mode == Cascade (IMU). */
 	HeadingFollowConfig follow{};
 	PidGains wheel_speed{0.01F, 0.02F, 0.0F};
+	std::array<float, 2> stair_rear_current_a{2.0F, -2.0F}; // signed motor currents: C-2, C-3
 	float wheel_current_limit_a = 20.0F;
 	float wheel_integral_limit_a = 10.0F;
 	GantryConfig gantry{};
@@ -72,8 +74,19 @@ public:
 		return index < wheel_count_ ? wheel_slots_[index] : kNoSlot;
 	}
 	float GimbalTorque() const { return gimbal_torque_; }
+	bool TriggerActive() const { return trigger_active_; }
+
+	/* Vision hand-off for yaw; see Gimbal::SetVisionTarget. */
+	void SetVisionYawTarget(float yaw_rad, bool valid = true);
 
 private:
+	void ResetMotion();
+	bool StepStairs(const RobotState& state, MotorOutput& out);
+	bool next_stair_up_ = true;
+	bool stair_active_ = false;
+	bool switch_released_ = false;
+	bool wheels_coasting_ = false;
+	std::optional<std::uint64_t> holding_since_ns_;
 	RobotControlConfig config_{};
 	RemoteTask task_{};
 	Chassis chassis_{};
@@ -92,6 +105,7 @@ private:
 	std::size_t gimbal_slot_ = kNoSlot;
 	std::size_t trigger_slot_ = kNoSlot;
 	float gimbal_torque_ = 0.0F;
+	bool trigger_active_ = false;
 };
 
 } // namespace hr

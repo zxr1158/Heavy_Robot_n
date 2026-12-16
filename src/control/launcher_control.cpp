@@ -71,9 +71,15 @@ void LauncherControl::Step(const RobotState& state, MotorOutput& out)
 	for (std::size_t i = 0U; i < friction_count_; ++i) {
 		const std::size_t slot = friction_slots_[i];
 		const JointState& motor =slot < state.joint_count ? state.joints[slot] : kNoMotor;
-		if (friction_.Update(i, state.remote.stop_switch, motor,state.dt_s, out.command[slot])) 
+		if (friction_.Update(i, state.remote.stop_switch, motor,
+				     state.trigger_active, state.dt_s,
+				     out.command[slot]))
 		{
 			friction_running = true;
+		}
+		if (friction_.HasFilteredSpeed(i)) {
+			out.filtered_vel_rad_s[slot] = friction_.FilteredSpeedRadPerSec(i);
+			out.filtered_vel_valid.set(slot);
 		}
 	}
     /* --- --- ---*/

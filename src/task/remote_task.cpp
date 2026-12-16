@@ -50,9 +50,10 @@ void RemoteTask::Update(const RobotState& state, TaskOutput& out)
 		return;
 	}
 	TaskOutput candidate{};
-	candidate.chassis.x =ApplyDeadband(state.remote.chassis_x, config_.deadband);
-	candidate.chassis.y =ApplyDeadband(state.remote.chassis_y, config_.deadband);
-	candidate.chassis.z =ApplyDeadband(state.remote.chassis_z, config_.deadband);
+	/* Remote x drives forward/backward; remote y strafes; no spin input. */
+	candidate.chassis.x =ApplyDeadband(state.remote.chassis_y, config_.deadband);
+	candidate.chassis.y =ApplyDeadband(state.remote.chassis_x, config_.deadband);
+	candidate.chassis.z = 0.0F;
 	candidate.gimbal.yaw =ApplyDeadband(state.remote.gimbal_yaw, config_.deadband);
 	/* The feed wheel follows the switch; the Trigger module caps its speed. */
 	candidate.trigger =state.remote.left_switch == config_.trigger_position;

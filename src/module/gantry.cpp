@@ -9,24 +9,10 @@ namespace hr {
 namespace {
 
 constexpr float kTwoPi = 6.283185307179586F;
-constexpr std::array<const char*, kGantryPhases + 1> kPhaseNames{{
+constexpr std::array<const char*, static_cast<std::size_t>(GantryPhase::None) + 1> kPhaseNames{{
 	"raise_all", "raise_front", "raise_rear", "lower_rear", "lower_front", "lower_all",
-	"retreat", "-"
+	"retreat", "zero_raise", "-"
 }};
-
-GantryPhase RequestedPhase(GantryRequest request)
-{
-	switch (request) {
-	case GantryRequest::RaiseAll: return GantryPhase::RaiseAll;
-	case GantryRequest::RaiseFront: return GantryPhase::RaiseFront;
-	case GantryRequest::RaiseRear: return GantryPhase::RaiseRear;
-	case GantryRequest::LowerRear: return GantryPhase::LowerRear;
-	case GantryRequest::LowerFront: return GantryPhase::LowerFront;
-	case GantryRequest::LowerAll: return GantryPhase::LowerAll;
-	case GantryRequest::Retreat: return GantryPhase::Retreat;
-	default: return GantryPhase::None;
-	}
-}
 
 bool UsesGroup(GantryPhase phase, std::size_t group)
 {
@@ -83,7 +69,8 @@ const char* ConfigurationError(const GantryConfig& config, const GantrySlots& sl
 	    !Positive(config.settle_s) || !Positive(config.phase_timeout_s) ||
 	    config.settle_s >= config.phase_timeout_s || config.support_ms == 0U ||
 	    config.support_ms > 10000U || config.feedback_ms == 0U ||
-	    config.feedback_ms > wire::kFeedbackTimeoutMs) {
+	    config.feedback_ms > wire::kFeedbackTimeoutMs ||
+	    !std::isfinite(config.zero_raise_mm) || config.zero_raise_mm < 0.0F) {
 		return "invalid gantry motion parameters";
 	}
 	for (const auto& gains : config.speed_gains) {
@@ -97,7 +84,8 @@ const char* ConfigurationError(const GantryConfig& config, const GantrySlots& sl
 		    !Positive(axis.reduction) || !Positive(axis.mm_per_turn) ||
 		    !(std::isfinite(axis.min_mm) && axis.min_mm <= 0.0F &&
 		      std::isfinite(axis.max_mm) && axis.max_mm >= 0.0F && axis.min_mm < axis.max_mm) ||
-		    !Positive(axis.output_limit) || !(std::fabs(axis.support_bias) < axis.output_limit)) {
+		    !Positive(axis.output_limit) || !(std::fabs(axis.support_bias) < axis.output_limit) ||
+		    config.zero_raise_mm > axis.max_mm) {
 			return "invalid gantry axis calibration or limits";
 		}
 		const float scale = axis.mm_per_turn / (kTwoPi * axis.reduction);
@@ -117,6 +105,21 @@ const char* ConfigurationError(const GantryConfig& config, const GantrySlots& sl
 }
 
 } // namespace
+
+GantryPhase RequestedPhase(GantryRequest request)
+{
+	switch (request) {
+	case GantryRequest::RaiseAll: return GantryPhase::RaiseAll;
+	case GantryRequest::RaiseFront: return GantryPhase::RaiseFront;
+	case GantryRequest::RaiseRear: return GantryPhase::RaiseRear;
+	case GantryRequest::LowerRear: return GantryPhase::LowerRear;
+	case GantryRequest::LowerFront: return GantryPhase::LowerFront;
+	case GantryRequest::LowerAll: return GantryPhase::LowerAll;
+	case GantryRequest::Retreat: return GantryPhase::Retreat;
+	default: return GantryPhase::None;
+	}
+}
+
 
 const char* GantryPhaseName(GantryPhase phase)
 {
@@ -171,7 +174,7 @@ Gantry::Gantry(const GantryConfig& config, const GantrySlots& slots)
 	};
 	for (std::size_t i = 0; i < speed_pi_.size(); ++i) {
 		const auto& gains = config_.speed_gains[i];
-		const float limit = i < kGantryGroupAxes ? headroom(i) : std::min(headroom(2), headroom(3));
+		const float limit = headroom(i);
 		speed_pi_[i].Configure({gains.kp, gains.ki, 0.0F}, limit, limit);
 	}
 }
@@ -252,7 +255,7 @@ void Gantry::HandleRequest(const RobotState& robot, GantryRequest request,
 			status_.request_result = "rejected: release only from holding or disarmed";
             return;
 		}
-		if (request == GantryRequest::Zero) 
+		if (request == GantryRequest::Zero)
 		{
 			zero_rad_ = shaft_position_;
 			status_.zeroed = true;
@@ -262,11 +265,26 @@ void Gantry::HandleRequest(const RobotState& robot, GantryRequest request,
 		status_.phase = GantryPhase::None;
 		status_.fault = GantryFault::None;
 		status_.fault_sync_error_mm = 0.0F;
-		for (Pid& pi : speed_pi_) 
+		reference_ = status_.position_mm;
+		for (Pid& pi : speed_pi_)
 		{
 			pi.Reset();
 		}
-		status_.request_result = request == GantryRequest::Zero ? "zero recorded" : "released";
+		if (request == GantryRequest::Zero && allow_motion)
+		{
+			BeginPhase(GantryPhase::ZeroRaise, robot.time_ns);
+			status_.request_result = "zero recorded; auto raising";
+		}
+		else if (request == GantryRequest::Zero)
+		{
+			zero_raise_pending_ = true;
+			status_.request_result = "zero recorded; auto raise waiting for motion enable";
+		}
+		else
+		{
+			zero_raise_pending_ = false;
+			status_.request_result = "released";
+		}
 		return;
 	}
 	/*--电机运行命令--*/
@@ -324,16 +342,18 @@ void Gantry::HandleRequest(const RobotState& robot, GantryRequest request,
 
 void Gantry::BeginPhase(GantryPhase phase, std::uint64_t now_ns)
 {
+	zero_raise_pending_ = false;
 	status_.phase = phase;
 	status_.state = GantryState::Moving;
 	phase_started_ns_ = now_ns;
-	settle_elapsed_ = 0.0F;
 	progress_mm_ = 0.0F;
 	progress_speed_ = 0.0F;
 	distance_ = 0.0F;
 	phase_start_ = reference_;
 
-	const auto& pose = config_.targets_mm[static_cast<std::size_t>(phase)];
+	const std::array<float, 2> pose = phase == GantryPhase::ZeroRaise
+		? std::array<float, 2>{{config_.zero_raise_mm, config_.zero_raise_mm}}
+		: config_.targets_mm[static_cast<std::size_t>(phase)];
 	for (std::size_t i = 0; i < kGantryAxes; ++i)
 	{
 		const std::size_t group = i / kGantryGroupAxes;
@@ -348,7 +368,6 @@ void Gantry::BeginStop(GantryFault fault, std::uint64_t now_ns)
 	status_.fault_sync_error_mm = status_.sync_error_mm;
 	status_.state = GantryState::Stopping;
 	phase_started_ns_ = now_ns;
-	settle_elapsed_ = 0.0F;
 	reference_ = status_.position_mm;
 	for (std::size_t i = 0; i < kGantryAxes; ++i) 
 	{
@@ -442,14 +461,15 @@ void Gantry::WriteOutput(float dt, MotorOutput& output)
 		       (status_.position_mm[i] >= axis.max_mm && speed > 0.0F);
 	};
 	output.enable = true;
-	for (std::size_t i = 0; i < kGantryGroupAxes; ++i) 
+	for (std::size_t i = 0; i < kGantryAxes; ++i)
 	{
 		const auto& axis = config_.axes[i];
+		const std::size_t group = i / kGantryGroupAxes;
 		float correction = config_.position_kp * error[i];
-		if (moving && UsesGroup(status_.phase, 0U)) {
-			const float pair = config_.pair_sync_kp * (error[i] - group_error[0]);/*组误差设速*/
-			const float cross = all ? config_.group_sync_kp * (group_error[0] - mean_error) : 0.0F;/*前后误差射速*/
-			correction = config_.position_kp * (all ? mean_error : group_error[0]) +
+		if (moving && UsesGroup(status_.phase, group)) {
+			const float pair = config_.pair_sync_kp * (error[i] - group_error[group]);/*组误差设速*/
+			const float cross = all ? config_.group_sync_kp * (group_error[group] - mean_error) : 0.0F;/*前后误差射速*/
+			correction = config_.position_kp * (all ? mean_error : group_error[group]) +
 				Limit(pair + cross, config_.sync_speed_limit);
 		}
 		float speed = Limit(reference_speed_[i] + correction, config_.speed_limit);
@@ -457,30 +477,10 @@ void Gantry::WriteOutput(float dt, MotorOutput& output)
 		const float drive = speed_pi_[i].Step(speed / scale_[i], velocity_[i] / scale_[i], dt);
 		output.command[slots_[i]] = Limit(drive + axis.direction * axis.support_bias, axis.output_limit);
 	}
-
-	// The rear encoders share a mechanism-positive coordinate after ReadFeedback.
-	float rear_correction = config_.position_kp * group_error[1];
-	if (all) {
-		const float cross = config_.group_sync_kp * (group_error[1] - mean_error);
-		rear_correction = config_.position_kp * mean_error + Limit(cross, config_.sync_speed_limit);
-	}
-	const float rear_reference = 0.5F * (reference_speed_[2] + reference_speed_[3]);
-	float rear_speed = Limit(rear_reference + rear_correction, config_.speed_limit);
-	if (at_limit(2, rear_speed) || at_limit(3, rear_speed)) {
-		rear_speed = 0.0F;
-	}
-	const float rear_measured = 0.5F * (velocity_[2] + velocity_[3]);
-	const float shaft_rad_per_mm = 0.5F / std::fabs(scale_[2]) + 0.5F / std::fabs(scale_[3]);
-	const float rear_drive = speed_pi_[2].Step(rear_speed * shaft_rad_per_mm,rear_measured * shaft_rad_per_mm, dt);
-	for (std::size_t i = kGantryGroupAxes; i < kGantryAxes; ++i) 
-	{
-		const auto& axis = config_.axes[i];
-		output.command[slots_[i]] = Limit(axis.direction * (rear_drive + axis.support_bias), axis.output_limit);
-	}
 }
 
 void Gantry::Update(const RobotState& robot, GantryRequest request,
-const GantrySupport& support, bool allow_motion, MotorOutput& output)
+const GantrySupport& support, bool allow_motion, MotorOutput& output, bool startup_zero)
 {
 	output = {};
 	output.command_count = robot.joint_count;
@@ -490,9 +490,10 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output)
 	last_step_ns_ = robot.time_ns;
 	const bool feedback_ok = ReadFeedback(robot) && std::isfinite(dt) && dt > 0.0F && dt <= 0.001F * static_cast<float>(config_.feedback_ms);
 
-	if (!feedback_ok) 
+	if (!feedback_ok)
 	{
 		status_.zeroed = false;
+		zero_raise_pending_ = false;
 		if (status_.OwnsAxes()) 
 		{
 			if (status_.state != GantryState::Disarmed) 
@@ -510,7 +511,42 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output)
 		for (Pid& pi : speed_pi_) {pi.Reset();}
 	}
 
+	if (startup_zero && !startup_zero_recorded_ && !status_.OwnsAxes()) {
+		const bool stationary = feedback_ok && std::all_of(velocity_.begin(), velocity_.end(),
+			[this](float v) { return std::fabs(v) <= config_.velocity_tolerance_mm_s; });
+		zero_stable_s_ = stationary ? zero_stable_s_ + dt : 0.0F;
+		if (zero_stable_s_ >= config_.settle_s) {
+			zero_rad_ = shaft_position_;
+			status_.position_mm.fill(0.0F);
+			status_.zeroed = true;
+			startup_zero_recorded_ = true;
+			reference_ = status_.position_mm;
+			for (Pid& pi : speed_pi_) {pi.Reset();}
+			if (allow_motion && robot.robot_enabled) {
+				status_.fault = GantryFault::None;
+				status_.fault_sync_error_mm = 0.0F;
+				BeginPhase(GantryPhase::ZeroRaise, robot.time_ns);
+				status_.request_result = "startup zero recorded; auto raising";
+			} else {
+				zero_raise_pending_ = true;
+				status_.request_result = "startup zero recorded; auto raise waiting for motion enable";
+			}
+		}
+	}
+
 	HandleRequest(robot, request, support, allow_motion && robot.robot_enabled, feedback_ok);
+
+	if (zero_raise_pending_ && status_.state == GantryState::Idle &&
+	    status_.zeroed && feedback_ok && allow_motion && robot.robot_enabled &&
+	    std::all_of(velocity_.begin(), velocity_.end(),
+			[this](float speed) {return std::fabs(speed) <= config_.velocity_tolerance_mm_s;})) {
+		status_.fault = GantryFault::None;
+		status_.fault_sync_error_mm = 0.0F;
+		reference_ = status_.position_mm;
+		for (Pid& pi : speed_pi_) {pi.Reset();}
+		BeginPhase(GantryPhase::ZeroRaise, robot.time_ns);
+		status_.request_result = "zero recorded; auto raising";
+	}
 
 	if (!status_.CanOutput())
     {
@@ -546,14 +582,13 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output)
 	}
 	if (status_.state == GantryState::Moving) {
 		AdvanceTrajectory(dt);
-		/*
-		 * The phase ends when the planned trajectory finishes. The axes may
-		 * still be off target; the position loop keeps pulling them in while
-		 * Holding, and the synchronisation/limit faults below still guard the
-		 * moving phase.
-		 */
-		settle_elapsed_ = progress_mm_ >= distance_ ? settle_elapsed_ + dt : 0.0F;
-		if (settle_elapsed_ >= config_.settle_s) {
+		bool at_target = progress_mm_ >= distance_;
+		const std::size_t arrival_axes = status_.phase == GantryPhase::ZeroRaise
+			? kGantryAxes : kGantryGroupAxes;
+		for (std::size_t i = 0; at_target && i < arrival_axes; ++i) {
+			at_target = std::fabs(target_[i] - status_.position_mm[i]) <= config_.position_tolerance_mm;
+		}
+		if (at_target) {
 			status_.state = GantryState::Holding;
 		}
 	} else if (status_.state == GantryState::Stopping) {

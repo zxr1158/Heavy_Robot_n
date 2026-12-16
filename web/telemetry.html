@@ -278,6 +278,21 @@ main { max-width: 1480px; margin: 0 auto; padding: 18px 22px 40px; }
   </div>
 </header>
 <main>
+  <section class="card scope" aria-labelledby="vision-title">
+    <div class="scope-heading">
+      <h2 id="vision-title">Pitch 视觉目标测试</h2>
+      <div class="scope-actions">
+        <span class="scope-state" id="vision-state" role="status">未发送</span>
+      </div>
+    </div>
+    <div class="scope-tools">
+      <label>目标角度 <input id="vision-deg" type="number" step="0.1" value="0"> °</label>
+      <button id="vision-send" type="button">持续发送</button>
+      <button id="vision-stop" type="button">停止 / 交还摇杆</button>
+      <span class="scope-error" id="vision-error" role="status"></span>
+    </div>
+    <div class="hint">模拟视觉线程每 50 ms 刷新目标；停止刷新约 0.2 s 后 pitch 自动交还摇杆。目标会被机构限位裁剪（约 -22.9° ~ +14.9°）。需要遥控使能、pitch 已解锁（摇杆先回中）。</div>
+  </section>
   <section class="card scope" id="trends" aria-labelledby="scope-title">
     <div class="scope-heading">
       <h2 id="scope-title">遥测示波器</h2>
@@ -418,6 +433,10 @@ function buildAux(card, index, blocks) {
   const hasRemote = !!(blocks.gimbal || blocks.chassis || blocks.remote_stick || blocks.remote_switch);
   const hasImu = !!blocks.imu;
   let html = "";
+  if (blocks.gantry) {
+    html += '<div class="panel"><div class="sect-head"><h3>龙门架</h3></div>' +
+      '<div class="aux-grid" data-f="gantry"></div></div>';
+  }
   if (hasRemote) {
     html += '<div class="panel"><div class="sect-head"><h3>Remote</h3>' +
       '<span class="hint">reported in the slave TX image</span></div><div class="aux-grid">';
@@ -481,6 +500,7 @@ function renderMotors(card, block) {
         '<div class="m-rows">' +
           '<div><span>pos</span><b data-f="pos"></b><i>rad</i></div>' +
           '<div><span>vel</span><b data-f="vel"></b><i data-f="vel-unit"></i></div>' +
+          '<div data-f="fvel-row"><span>vel_f</span><b data-f="filtered_vel"></b><i data-f="filtered_vel-unit"></i></div>' +
           '<div><span>cmd</span><b data-f="cmd"></b><i data-f="cmd-unit"></i></div>' +
           '<div><span data-f="tlabel">tor</span><b data-f="tor"></b><i data-f="unit"></i></div>' +
           '<div><span>total</span><b data-f="total"></b><i>rad</i></div>' +
@@ -503,6 +523,13 @@ function renderMotors(card, block) {
     const velocityUnit = scopeUnit("rad/s");
     setField(el, "vel", fmt(velocity, 3));
     setField(el, "vel-unit", velocityUnit);
+    const hasFiltered = motor.filtered_vel !== undefined;
+    const filteredRow = el.querySelector('[data-f="fvel-row"]');
+    if (filteredRow) filteredRow.hidden = !hasFiltered;
+    if (hasFiltered) {
+      setField(el, "filtered_vel", fmt(scopeValue(motor.filtered_vel, "rad/s"), 3));
+      setField(el, "filtered_vel-unit", scopeUnit("rad/s"));
+    }
     setField(el, "cmd", fmt(motor.cmd, 3));
     setField(el, "cmd-unit", current ? "A" : "N·m");
     setField(el, "tor", fmt(motor.tor, 3));
@@ -512,7 +539,9 @@ function renderMotors(card, block) {
     setField(el, "rx", motor.rx === 0 ? "NO RX" : "rx " + motor.rx);
     setField(el, "can", motor.can.n === 0 ? "CAN —" : "CAN " + motor.can.avg_us + " µs");
     el.title = motor.name + " · pos " + motor.pos + " rad · vel " + fmt(velocity, 3) +
-      " " + velocityUnit + " · cmd " + motor.cmd + " · " + motor.unit + " " + motor.tor +
+      " " + velocityUnit + (hasFiltered ? " · vel_f " +
+        fmt(scopeValue(motor.filtered_vel, "rad/s"), 3) + " " + scopeUnit("rad/s") : "") +
+      " · cmd " + motor.cmd + " · " + motor.unit + " " + motor.tor +
       " · rx " + motor.rx + " · CAN avg " + motor.can.avg_us +
       " µs, max idle " + motor.can.idle_max;
   });
@@ -571,6 +600,28 @@ function renderSlave(index, slave, cycleUs) {
   renderMotors(card, blocks.motors);
 
   if (!card.auxBuilt) buildAux(card, index, blocks);
+  if (blocks.gantry) {
+    const g = blocks.gantry;
+    let info = statHtml("零点", g.zeroed ? "已确认" : "未确认") +
+      statHtml("状态", g.state) + statHtml("动作阶段", g.phase) + statHtml("故障", g.fault) +
+      statHtml("配置", g.configured ? "有效" : "无效") +
+      statHtml("升降轴接管", g.owns_axes ? "是" : "否") +
+      statHtml("允许输出", g.output_allowed ? "是" : "否") +
+      statHtml("同步误差", fmt(g.sync_mm, 2), "mm");
+    g.position_mm.forEach(function (position, i) {
+      const valid = (g.feedback_mask & (1 << i)) !== 0;
+      const axis = (i < 2 ? "前组 " : "后组 ") + (i % 2 + 1);
+      info += statHtml(axis + "位置", valid && g.zeroed ? fmt(position, 2) : "—", "mm") +
+        statHtml(axis + "速度", valid ? fmt(g.velocity_mm_s[i], 2) : "—", "mm/s");
+    });
+    if (g.fault !== "-") {
+      info += statHtml("故障同步误差", fmt(g.fault_sync_mm, 2), "mm") +
+        statHtml("故障位置误差", fmt(g.fault_pos_err_mm, 2), "mm") +
+        statHtml("故障速度", fmt(g.fault_vel_mm_s, 2), "mm/s");
+    }
+    card.auxEl.querySelector('[data-f="gantry"]').innerHTML = info +
+      statHtml("反馈掩码", g.feedback_mask) + statHtml("最近结果", g.result || "—");
+  }
   if (blocks.gimbal) setField(card.auxEl, "gimbal", fmt(blocks.gimbal.yaw, 3));
   if (blocks.chassis) {
     setField(card.auxEl, "chassis-x", fmt(blocks.chassis.x, 3));
@@ -640,7 +691,8 @@ const SCOPE_COLORS = [
   "#e66b76", "#68dbe4", "#a8d961", "#fa987e", "#8ca8ff", "#ffda79"
 ];
 const MOTOR_FIELDS = {
-  pos: ["位置", "rad"], vel: ["速度", "rad/s"], cmd: ["命令"], tor: ["反馈"],
+  pos: ["位置", "rad"], vel: ["速度", "rad/s"],
+  filtered_vel: ["滤波速度", "rad/s"], cmd: ["命令"], tor: ["反馈"],
   total: ["累计位置", "rad"], rx: ["接收帧数"], valid: ["反馈有效"]
 };
 const CAN_FIELDS = {
@@ -720,6 +772,7 @@ function describeScopeChannels(data, emit) {
       const unit = motor.unit === "A" ? "A" : "N·m";
       const valid = motor.valid === undefined ? motor.rx > 0 : !!motor.valid;
       for (const [key, [label, fieldUnit = unit]] of Object.entries(MOTOR_FIELDS)) {
+        if (motor[key] === undefined) continue;
         const usable = valid || key === "cmd" || key === "rx" || key === "valid";
         const seriesUnit = key === "rx" || key === "valid" ? "" : fieldUnit;
         emit(motorPrefix + key, name + " · 电机", title + " · " + label, seriesUnit,
@@ -1190,6 +1243,77 @@ scopeEl.canvas.addEventListener("wheel", event => {
 }, {passive: false});
 new ResizeObserver(scheduleScopeDraw).observe(scopeEl.canvas);
 updateScopeSelection();
+
+const visionDeg = document.getElementById("vision-deg");
+const visionState = document.getElementById("vision-state");
+const visionError = document.getElementById("vision-error");
+let visionTimer = null;
+let visionGeneration = 0;
+
+function stopVisionTimer() {
+  visionGeneration++;
+  if (visionTimer !== null) {
+    clearTimeout(visionTimer);
+    visionTimer = null;
+  }
+}
+
+async function postVision(query) {
+  const response = await fetch("/api/vision?" + query, {method: "POST"});
+  if (!response.ok) {
+    const text = (await response.text()).trim();
+    throw new Error(text || ("status " + response.status));
+  }
+}
+
+async function visionTick(radians, generation) {
+  if (generation !== visionGeneration) return;
+  try {
+    await postVision("rad=" + encodeURIComponent(String(radians)));
+    if (generation !== visionGeneration) return;
+    visionState.textContent = "发送中 " + (radians * 180 / Math.PI).toFixed(1) + "°";
+    visionError.textContent = "";
+  } catch (error) {
+    if (generation !== visionGeneration) return;
+    visionState.textContent = "发送失败";
+    visionError.textContent = error.message;
+  }
+  if (generation === visionGeneration) {
+    visionTimer = setTimeout(() => visionTick(radians, generation), 50);
+  }
+}
+
+document.getElementById("vision-send").addEventListener("click", function () {
+  const degrees = visionDeg.valueAsNumber;
+  if (!Number.isFinite(degrees)) {
+    visionError.textContent = "请输入有效角度";
+    return;
+  }
+  stopVisionTimer();
+  visionState.textContent = "发送中";
+  visionError.textContent = "";
+  const generation = visionGeneration;
+  visionTick(degrees * Math.PI / 180, generation);
+});
+
+document.getElementById("vision-stop").addEventListener("click", async function () {
+  stopVisionTimer();
+  try {
+    await postVision("clear=1");
+    visionState.textContent = "已停止";
+    visionError.textContent = "";
+  } catch (error) {
+    visionState.textContent = "发送失败";
+    visionError.textContent = error.message;
+  }
+});
+
+window.addEventListener("pagehide", function () {
+  if (visionTimer !== null) {
+    stopVisionTimer();
+    fetch("/api/vision?clear=1", {method: "POST", keepalive: true}).catch(() => {});
+  }
+});
 
 let source = null;
 function connectEvents() {

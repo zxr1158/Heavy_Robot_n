@@ -25,16 +25,16 @@ struct PitchConfig {
 	 * 即机械行程 -0.48 .. +0.29 rad（约 44°）。
 	 */
   float offset_rad = -0.17F;
-  float min_rad = -0.45F;   /* 实测 -0.48，留 0.03 rad 余量 */
+  float min_rad = -0.40F;   /* 实测 -0.48，留 0.03 rad 余量 */
   float max_rad = 0.26F;    /* 实测 +0.29，留 0.03 rad 余量 */
 
 	/* Position -> rate -> torque cascade. */
 	float angle_kp = 15.0F;     /* rate target per rad of angle error */
 	float max_rate_rad_s = 6.0F;
-	PidGains rate_gains{3.0F, 0.8F, 0.0F};
+	PidGains rate_gains{13.0F, 1.0F, 0.0F};
 	/* 力矩上限 */
-	float max_torque_nm = 8.0F;
-	float rate_integral_nm = 1.0F;
+	float max_torque_nm = 10.0F;
+	float rate_integral_nm = 5.0F;
 
 	/*
 	 * Gravity feedforward: signed torque needed to hold the arm at
@@ -42,7 +42,7 @@ struct PitchConfig {
 	 * peak is at the horizontal and it falls to zero when the arm is vertical.
 	 * 0 disables the feedforward.
 	 */
-	float gravity_torque_nm = 0.5F;
+	float gravity_torque_nm = 3.0F;
 	float gravity_level_rad = 0.0F;
 
 	/*

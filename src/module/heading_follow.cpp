@@ -15,7 +15,7 @@ void HeadingFollow::Configure(const HeadingFollowConfig& config)
 float HeadingFollow::Update(float heading_rad, float feedforward_rad_s,
 			    bool valid) const
 {
-	if (!config_.enabled || !valid || !std::isfinite(heading_rad) ||
+	if (!valid || !std::isfinite(heading_rad) ||
 	    !std::isfinite(feedforward_rad_s)) {
 		return 0.0F;
 	}

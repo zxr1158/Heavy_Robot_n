@@ -31,6 +31,12 @@ public:
 		const SlaveInstance* instances = nullptr;
 		std::size_t slave_count = 0U;
 		SnapshotFn snapshot = nullptr;
+		/*
+		 * Optional pitch vision target sink for POST /api/vision. When null
+		 * the route reports 503; the dashboard only calls it on a button.
+		 */
+		void (*vision_target)(void* context, float pitch_rad, bool valid) =
+			nullptr;
 		void* context = nullptr;
 	};
 
@@ -44,6 +50,8 @@ public:
 	 * GET /            dashboard
 	 * GET /api/state   one JSON snapshot
 	 * GET /api/events  server-sent events, one JSON snapshot per period
+	 * POST /api/vision?rad=<float>  set pitch vision target (if configured)
+	 * POST /api/vision?clear=1      clear pitch vision target
 	 */
 	bool Start(const Config& config, std::string& error);
 	void Stop();

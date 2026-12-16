@@ -19,7 +19,8 @@ constexpr unsigned int kGantryUnloaded = 1U << kGantryPhases;
 constexpr unsigned int kGantrySupportMask = (kGantryUnloaded << 1) - 1U;
 
 enum class GantryPhase : std::size_t {
-	RaiseAll, RaiseFront, RaiseRear, LowerRear, LowerFront, LowerAll, Retreat, None
+	RaiseAll, RaiseFront, RaiseRear, LowerRear, LowerFront, LowerAll, Retreat,
+	ZeroRaise, None
 };
 
 enum class GantryState {
@@ -61,22 +62,27 @@ struct GantryConfig {
 		/*右前 --- 3508*/
 		{+1, 19.0F, 125.7F, -10.0F, 240.0F, 10.0F, 1.0F},
 		/*右后 --- cubemars*/
-		{-1, 1.0F, 130.0F , -10.0F, 240.0F, 40.0F, 3.5F},
+		{-1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 3.5F},
 		/*左后 --- cubemars*/
-		{+1, 1.0F, 170.0F , -10.0F, 240.0F, 40.0F, 3.5F},
+		{+1, 1.0F, 187.0F , -10.0F, 240.0F, 40.0F, 3.5F},
 	}}; // front L/R, rear L/R
-	// 速度环依次为前左、前右、后组共用。速度误差按电机轴 rad/s 计算。
-	std::array<GantrySpeedGains, 3> speed_gains{{{0.05F, 0.5F}, {0.05F, 0.5F}, {5.0F, 30.0F}}};//PI增益
+	// 四轴各有独立速度环，顺序与 axes 相同（前左、前右、右后、左后）。
+	// 速度误差按电机轴 rad/s 计算。
+	std::array<GantrySpeedGains, kGantryAxes> speed_gains{{
+		{0.05F, 0.5F}, {0.05F, 0.5F}, {1.0F, 10.0F}, {1.0F, 10.0F}
+	}};//PI增益
 	std::array<std::array<float, 2>, kGantryPhases> targets_mm
 	{{ // front, rear
-		{{180.0F, 180.0F}}, // RaiseAll
-		{{180.0F, 0.0F}},  // RaiseFront，后组 0 为占位
-		{{0.0F, 180.0F}},  // RaiseRear，前组 0 为占位
-		{{0.0F, 0.0F}},   // LowerRear，后组回到最低点
-		{{0.0F, 0.0F}},   // LowerFront，前组回到最低点
-		{{0.0F, 0.0F}},   // LowerAll，四轴回到最低点
+		{{203.0F, 203.0F}}, // RaiseAll
+		{{0.0F, 0.0F}},    // RaiseFront，前组收回零位，后组保持
+		{{0.0F, 0.0F}},    // RaiseRear，后组收回零位，前组保持
+		{{0.0F, 203.0F}},   // LowerRear，后组回到最低点
+		{{203.0F, 0.0F}},   // LowerFront，前组回到最低点
+		{{7.0F, 7.0F}},   // LowerAll，四轴回到最低点
 		{{0.0F, 0.0F}},   // Retreat，暂定回最低点，待现场确认
 	}};
+	// 确认零点后四轴自动抬升到的目标高度，mm（0 表示留在零点）。
+	float zero_raise_mm = 13.0F;
 	float position_kp = 5.0F;          // 1 mm 误差 -> 2 mm/s
 	float pair_sync_kp = 5.0F;
 	float group_sync_kp = 30.0F;
@@ -86,11 +92,11 @@ struct GantryConfig {
 	float acceleration = 40.0F;
 	float stop_acceleration = 30.0F;
 
-	float sync_slow_mm = 20.0F;         // > position_tolerance_mm
-	float sync_stop_mm = 50.0F;         // > sync_slow_mm
+	float sync_slow_mm = 10.0F;         // > position_tolerance_mm
+	float sync_stop_mm = 30.0F;         // > sync_slow_mm
 
-	float position_tolerance_mm = 0.5F; // 到位容差；必须 < sync_slow_mm
-	float velocity_tolerance_mm_s = 8.0F; // 后组 12bit 速度 LSB≈0.47 mm/s，实测跳动到 ~4.4
+	float position_tolerance_mm = 1.5F; // 到位容差；必须 < sync_slow_mm
+	float velocity_tolerance_mm_s = 10.0F; // 后组 12bit 速度 LSB≈0.47 mm/s，实测跳动到 ~4.4
 	float settle_s = 0.2F;             // < phase_timeout_s
 	float phase_timeout_s = 30.0F;
 	
@@ -123,6 +129,7 @@ struct GantryStatus
 	{return OwnsAxes() && state != GantryState::Disarmed && fault != GantryFault::Feedback;}
 };
 
+GantryPhase RequestedPhase(GantryRequest request);
 const char* GantryPhaseName(GantryPhase phase);
 const char* GantryStateName(GantryState state);
 const char* GantryFaultName(GantryFault fault);
@@ -132,7 +139,7 @@ public:
 	Gantry() = default;
 	Gantry(const GantryConfig& config, const GantrySlots& slots);
 
-	void Update(const RobotState& robot, GantryRequest request,const GantrySupport& support, bool allow_motion, MotorOutput& output);
+	void Update(const RobotState& robot, GantryRequest request,const GantrySupport& support, bool allow_motion, MotorOutput& output, bool startup_zero = false);
 	const GantryStatus& Status() const { return status_; }
 
 private:
@@ -152,7 +159,7 @@ private:
 	GantryConfig config_;
 	GantrySlots slots_{{kNoSlot, kNoSlot, kNoSlot, kNoSlot}};
 	GantryStatus status_{};
-	std::array<Pid, 3> speed_pi_{};
+	std::array<Pid, kGantryAxes> speed_pi_{};
 	AxisValues scale_{}; // signed mm per feedback-shaft radian
 	AxisValues shaft_position_{};
 	AxisValues zero_rad_{};
@@ -164,7 +171,9 @@ private:
 	float distance_ = 0.0F;
 	float progress_mm_ = 0.0F;
 	float progress_speed_ = 0.0F;
-	float settle_elapsed_ = 0.0F;
+	float zero_stable_s_ = 0.0F;
+	bool startup_zero_recorded_ = false;
+	bool zero_raise_pending_ = false;
 	std::uint64_t phase_started_ns_ = 0U;
 	std::uint64_t last_step_ns_ = 0U;
 };

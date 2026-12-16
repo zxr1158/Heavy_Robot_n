@@ -58,8 +58,7 @@ RemoteState RemoteDecoder::Map(const Dr16Frame& frame) const
 	state.left_y = Stick(frame.channel[3], mapping_) *
 		       mapping_.left_y_sign;
 	state.left_y_raw = frame.channel[3];
-	state.chassis_z =
-		frame.s2 == mapping_.spin_switch ? mapping_.spin_z : 0.0F;
+	state.stairs_pressed = frame.s2 == mapping_.stairs_switch;
 	state.left_switch = frame.s2;
 	state.stop_switch = frame.s1;
 	state.stop = frame.s1 == mapping_.stop_switch;

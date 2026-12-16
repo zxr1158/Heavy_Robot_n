@@ -23,7 +23,18 @@ struct ChassisConfig {
 	/*--角加速度--*/
 	float angular_accel_rad_s2 = 2.0F;
 
-	float yaw_zero_rad = 0.05F;
+	float yaw_zero_rad = -0.645F;
+	/*
+	 * Sign of the yaw joint angle in the chassis frame. Heading() must be
+	 * positive when the head sits to the chassis' left (counter-clockwise
+	 * seen from above), because MecanumInverse uses x forward / y left and
+	 * the head-to-body rotation and heading follow are built on that frame.
+	 * The DM4310 encoder and the head IMU are both counter-clockwise
+	 * positive, so the default is +1. Check it on hardware: turn the head
+	 * to the left; if the yaw feedback falls, set -1. A wrong sign makes
+	 * HeadingFollow positive feedback, turning the chassis away from the
+	 * head instead of toward it (it spins at power-on).
+	 */
 	float yaw_sign = 1.0F;
 	/* --方向-- */
 	std::array<float, kChassisWheelCount> wheel_sign{-1.0F, -1.0F, 1.0F, 1.0F};
@@ -41,7 +52,8 @@ public:
 	/* --底盘跟随-- */
 	float Heading(float head_yaw_rad) const
 	{
-		return config_.yaw_sign * (head_yaw_rad - config_.yaw_zero_rad);
+		return WrapRad(config_.yaw_sign *
+			       (head_yaw_rad - config_.yaw_zero_rad));
 	}
 	
 private:

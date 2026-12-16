@@ -54,8 +54,15 @@ bool Chassis::Update(const ChassisCommand& command, float head_yaw_rad,bool head
 		const float vx_head = command.x * config_.max_vx_m_s;
 		const float vy_head = command.y * config_.max_vy_m_s;//车体速度
 
-		vx_target = c * vx_head - s * vy_head;
-		vy_target = s * vx_head + c * vy_head;
+		/*
+		 * The wheel layout is rotated 90 degrees relative to the chassis
+		 * convention: an x command (forward/backward) must reach the
+		 * mecanum inverse as vy, and y (lateral) as vx. Swap the chassis
+		 * components after the head-frame rotation so both translation
+		 * and heading rotation keep working.
+		 */
+		vx_target = s * vx_head + c * vy_head;
+		vy_target = c * vx_head - s * vy_head;
 	}
 
 	/* ---step--- */

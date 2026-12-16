@@ -77,9 +77,7 @@ void AttitudeFilter::QuatMulSmall(float q[4], float hx, float hy, float hz)
 	const float inv =
 		1.0F / std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] +
 				 q[3] * q[3]);
-	for (int i = 0; i < 4; ++i) {
-		q[i] *= inv;
-	}
+	for (int i = 0; i < 4; ++i) {q[i] *= inv;}
 }
 
 /* F = [I - [phi]x, -I*dt; 0, I], P = F*P*F' + Q. */
@@ -88,7 +86,8 @@ void AttitudeFilter::Predict(float wx, float wy, float wz, float dt)
 	const float fx = wx * dt;
 	const float fy = wy * dt;
 	const float fz = wz * dt;
-	const double f[3][3] = {
+	const double f[3][3] = 
+	{
 		{1.0, static_cast<double>(fz), -static_cast<double>(fy)},
 		{-static_cast<double>(fz), 1.0, static_cast<double>(fx)},
 		{static_cast<double>(fy), -static_cast<double>(fx), 1.0},
@@ -98,19 +97,21 @@ void AttitudeFilter::Predict(float wx, float wy, float wz, float dt)
 
 	QuatMulSmall(q_, 0.5F * fx, 0.5F * fy, 0.5F * fz);
 
-	for (int c = 0; c < kStates; ++c) {
-		for (int r = 0; r < 3; ++r) {
+	for (int c = 0; c < kStates; ++c) 
+	{
+	for (int r = 0; r < 3; ++r)
+	 {
 			a[r][c] = f[r][0] * p_[0][c] + f[r][1] * p_[1][c] +
-				  f[r][2] * p_[2][c] -
-				  ddt * p_[3 + r][c];
+		    f[r][2] * p_[2][c] - ddt * p_[3 + r][c];
 			a[3 + r][c] = p_[3 + r][c];
-		}
+	 }
 	}
-	for (int r = 0; r < kStates; ++r) {
-		for (int c = 0; c < 3; ++c) {
+	for (int r = 0; r < kStates; ++r)
+    {
+		for (int c = 0; c < 3; ++c)
+	    {
 			p_[r][c] = a[r][0] * f[c][0] + a[r][1] * f[c][1] +
-				   a[r][2] * f[c][2] -
-				   ddt * a[r][3 + c];
+		    a[r][2] * f[c][2] -ddt * a[r][3 + c];
 			p_[r][3 + c] = a[r][3 + c];
 		}
 	}
@@ -207,19 +208,18 @@ void AttitudeFilter::Correct(const float meas[3], float r_measure)
 	}
 }
 
-bool AttitudeFilter::Update(float ax, float ay, float az, float gx,
-			    float gy, float gz, std::uint64_t now_ns)
+bool AttitudeFilter::Update(float ax, float ay, float az, float gx,float gy, float gz, std::uint64_t now_ns)
 {
 	const float norm = std::sqrt(ax * ax + ay * ay + az * az);
 
 	if (!initialized_) {
-		if (norm <= 0.0F) {
+		if (norm <= 0.0F) 
+		{
 			return false;
 		}
 		/* Initial roll/pitch from gravity, yaw zero. */
 		const float roll = std::atan2(ay, az);
-		const float pitch = std::atan2(
-			-ax, std::sqrt(ay * ay + az * az));
+		const float pitch = std::atan2(-ax, std::sqrt(ay * ay + az * az));
 		const float cr = std::cos(0.5F * roll);
 		const float sr = std::sin(0.5F * roll);
 		const float cp = std::cos(0.5F * pitch);
@@ -235,11 +235,11 @@ bool AttitudeFilter::Update(float ax, float ay, float az, float gx,
 	}
 
 	float dt = kDtFallbackS;
-	if (prev_ns_ != 0U && now_ns > prev_ns_) {
-		const float measured = static_cast<float>(
-			static_cast<double>(now_ns - prev_ns_) * 1e-9);
-
-		if (measured > 0.0F && measured <= kDtMaxS) {
+	if (prev_ns_ != 0U && now_ns > prev_ns_) 
+	{
+		const float measured = static_cast<float>(static_cast<double>(now_ns - prev_ns_) * 1e-9);
+		if (measured > 0.0F && measured <= kDtMaxS) 
+		{
 			dt = measured;
 		}
 	}
@@ -256,8 +256,7 @@ bool AttitudeFilter::Update(float ax, float ay, float az, float gx,
 		const float inv = 1.0F / norm;
 		const float meas[3] = {ax * inv, ay * inv, az * inv};
 
-		Correct(meas, r_measure_ *
-				       (1.0F + kNormRGain * excess * excess));
+		Correct(meas, r_measure_ *(1.0F + kNormRGain * excess * excess));
 	}
 	return true;
 }
@@ -286,6 +285,13 @@ float AttitudeFilter::Yaw() const
 	return std::atan2(
 		2.0F * (q[0] * q[3] + q[1] * q[2]),
 		1.0F - 2.0F * (q[2] * q[2] + q[3] * q[3]));
+}
+
+void AttitudeFilter::Quaternion(float out[4]) const
+{
+	for (int i = 0; i < 4; ++i) {
+		out[i] = q_[i];
+	}
 }
 
 } // namespace hr::estimation

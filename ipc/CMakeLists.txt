@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  project(posix_mailbox LANGUAGES CXX)
+  include(CTest)
+endif()
+
+add_library(posix_mailbox STATIC mailbox.cpp)
+target_compile_features(posix_mailbox PUBLIC cxx_std_17)
+target_include_directories(posix_mailbox PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(posix_mailbox PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(posix_mailbox PUBLIC rt)
+
+if(BUILD_TESTING)
+  add_executable(mailbox_test mailbox_test.cpp)
+  target_link_libraries(mailbox_test PRIVATE posix_mailbox)
+  add_test(NAME mailbox_test COMMAND mailbox_test)
+  set_tests_properties(mailbox_test PROPERTIES TIMEOUT 10)
+endif()

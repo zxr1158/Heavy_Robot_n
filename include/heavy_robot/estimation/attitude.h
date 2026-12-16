@@ -50,6 +50,9 @@ public:
 	float Pitch() const;
 	float Yaw() const;
 
+	/* Body-to-world quaternion, (w, x, y, z). */
+	void Quaternion(float out[4]) const;
+
 private:
 	static constexpr int kStates = 6;
 

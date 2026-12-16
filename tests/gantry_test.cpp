@@ -36,6 +36,7 @@ GantryConfig MakeConfig()
 				  -1.0F, 10.0F, 6.0F, 0.15F};
 	}
 	config.speed_gains.fill({1.0F, 1.0F});
+	config.zero_raise_mm = 0.0F;
 	config.targets_mm = {{{{4, 4}}, {{0, 0}}, {{0, 0}}, {{0, 3}},
 			      {{2, 0}}, {{0, 0}}, {{0, 0}}}};
 	config.position_kp = 3.0F;
@@ -57,8 +58,8 @@ GantryConfig MakeConfig()
 }
 
 struct Simulation {
-	GantryConfig config = MakeConfig();
-	Gantry gantry{config, kSlots};
+	GantryConfig config;
+	Gantry gantry;
 	RobotState robot{};
 	MotorOutput output{};
 	GantrySupport support{};
@@ -67,7 +68,10 @@ struct Simulation {
 	bool feedback = true;
 	bool allow_motion = true;
 
-	Simulation()
+	Simulation() : Simulation(MakeConfig()) {}
+
+	explicit Simulation(GantryConfig simulation_config)
+		: config(std::move(simulation_config)), gantry(config, kSlots)
 	{
 		robot.robot_enabled = true;
 		robot.operational = true;
@@ -77,7 +81,7 @@ struct Simulation {
 		robot.dt_s = kDt;
 	}
 
-	void Step(GantryRequest request = GantryRequest::None)
+	void Step(GantryRequest request = GantryRequest::None, bool startup_zero = false)
 	{
 		robot.time_ns += 10000000ULL;
 		if (update_support) {
@@ -90,7 +94,7 @@ struct Simulation {
 				joint.feedback_time_ns = robot.time_ns;
 			}
 		}
-		gantry.Update(robot, request, support, allow_motion, output);
+		gantry.Update(robot, request, support, allow_motion, output, startup_zero);
 	}
 
 	void Simulate()
@@ -106,11 +110,6 @@ struct Simulation {
 		Step();
 	}
 
-	/*
-	 * Holding ends the planned trajectory, not necessarily the axis motion:
-	 * the position loop keeps pulling the axes to the target. Wait for the
-	 * plant to actually get there before checking positions.
-	 */
 	template <typename Predicate>
 	void SimulateUntil(Predicate done)
 	{
@@ -138,6 +137,17 @@ struct Simulation {
 			  << " (" << GantryFaultName(status.fault) << ")\n";
 		std::exit(EXIT_FAILURE);
 	}
+
+	void ZeroAndRaise()
+	{
+		Step(GantryRequest::Zero);
+		WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+		for (std::size_t i = 0; i < kGantryAxes; ++i) {
+			Check(std::fabs(gantry.Status().position_mm[i] - config.zero_raise_mm) <=
+				  config.position_tolerance_mm,
+			      "zero confirmation must raise every axis to the zero target");
+		}
+	}
 };
 
 void CheckManualMotions()
@@ -151,8 +161,15 @@ void CheckManualMotions()
 	Check(!sim.gantry.Status().zeroed, "zero still requires unloaded support");
 	sim.mask = kGantryUnloaded;
 	sim.Step(GantryRequest::Zero);
-	Check(sim.gantry.Status().state == GantryState::Idle && sim.gantry.Status().zeroed,
-	      "zero should record calibration while remaining idle");
+	Check(sim.gantry.Status().state == GantryState::Holding &&
+	      sim.gantry.Status().phase == GantryPhase::ZeroRaise && sim.gantry.Status().zeroed,
+	      "zero should record calibration and arm the automatic raise");
+	sim.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+	for (float mm : sim.gantry.Status().position_mm) {
+		Check(std::fabs(mm - sim.config.zero_raise_mm) <=
+			      sim.config.position_tolerance_mm,
+		      "automatic post-zero raise must reach the configured height");
+	}
 
 	sim.update_support = false;
 	sim.support = {};
@@ -223,26 +240,141 @@ void CheckManualMotions()
 	      "a single group can move from idle while the other group holds");
 }
 
-void CheckRearSharedLoop()
+void CheckZeroAutoRaise()
 {
+	GantryConfig config = MakeConfig();
+	config.zero_raise_mm = 7.0F;
+	Simulation sim(std::move(config));
+	sim.Step(GantryRequest::Zero);
+	Check(sim.gantry.Status().zeroed &&
+	      sim.gantry.Status().state == GantryState::Moving &&
+	      sim.gantry.Status().phase == GantryPhase::ZeroRaise,
+	      "zero confirmation must start raising toward the configured target");
+	sim.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+	for (float mm : sim.gantry.Status().position_mm) {
+		Check(std::fabs(mm - 7.0F) <= sim.config.position_tolerance_mm,
+		      "post-zero automatic raise must reach 7 mm");
+	}
+
+	GantryConfig startup_config = MakeConfig();
+	startup_config.zero_raise_mm = 7.0F;
+	Simulation startup(std::move(startup_config));
+	for (int i = 0; i < 10; ++i) {
+		startup.Step(GantryRequest::None, true);
+	}
+	Check(startup.gantry.Status().zeroed &&
+	      startup.gantry.Status().state == GantryState::Moving &&
+	      startup.gantry.Status().phase == GantryPhase::ZeroRaise,
+	      "startup zero confirmation must also start the automatic raise");
+	startup.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+	for (float mm : startup.gantry.Status().position_mm) {
+		Check(std::fabs(mm - 7.0F) <= startup.config.position_tolerance_mm,
+		      "startup automatic raise must reach 7 mm");
+	}
+
+	GantryConfig delayed_config = MakeConfig();
+	delayed_config.zero_raise_mm = 7.0F;
+	Simulation delayed(std::move(delayed_config));
+	delayed.allow_motion = false;
+	delayed.Step(GantryRequest::Zero);
+	Check(delayed.gantry.Status().zeroed && delayed.gantry.Status().state == GantryState::Idle,
+	      "zero without motion enable must wait for the automatic raise");
+	delayed.allow_motion = true;
+	delayed.Step();
+	Check(delayed.gantry.Status().state == GantryState::Moving &&
+	      delayed.gantry.Status().phase == GantryPhase::ZeroRaise,
+	      "waiting automatic raise must start when motion enable returns");
+	delayed.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+	for (float mm : delayed.gantry.Status().position_mm) {
+		Check(std::fabs(mm - 7.0F) <= delayed.config.position_tolerance_mm,
+		      "delayed automatic raise must reach 7 mm");
+	}
+
+	GantryConfig delayed_startup_config = MakeConfig();
+	delayed_startup_config.zero_raise_mm = 7.0F;
+	Simulation delayed_startup(std::move(delayed_startup_config));
+	delayed_startup.allow_motion = false;
+	for (int i = 0; i < 10; ++i) {
+		delayed_startup.Step(GantryRequest::None, true);
+	}
+	Check(delayed_startup.gantry.Status().zeroed &&
+	      delayed_startup.gantry.Status().state == GantryState::Idle,
+	      "startup zero without motion enable must wait for the automatic raise");
+	delayed_startup.allow_motion = true;
+	delayed_startup.Step();
+	Check(delayed_startup.gantry.Status().state == GantryState::Moving &&
+	      delayed_startup.gantry.Status().phase == GantryPhase::ZeroRaise,
+	      "startup waiting automatic raise must start when motion enable returns");
+	delayed_startup.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+	for (float mm : delayed_startup.gantry.Status().position_mm) {
+		Check(std::fabs(mm - 7.0F) <= delayed_startup.config.position_tolerance_mm,
+		      "delayed startup automatic raise must reach 7 mm");
+	}
+}
+
+void CheckActiveAxisArrival()
+{
+	Simulation sim;
+	sim.ZeroAndRaise();
+	sim.Step(GantryRequest::LowerAll);
+	sim.WaitUntil(GantryState::Holding, GantryPhase::LowerAll);
+	sim.robot.joints[kSlots[0]].pos_total_rad = 0.2F;
+	sim.robot.joints[kSlots[2]].pos_total_rad = 0.2F;
+	sim.Step(GantryRequest::RaiseFront);
+	Check(sim.gantry.Status().state == GantryState::Moving, "both front axes must arrive");
+	sim.robot.joints[kSlots[0]].pos_total_rad = 0.0F;
+	sim.robot.joints[kSlots[0]].vel_rad_s = 1.0F;
+	sim.Step();
+	Check(sim.gantry.Status().state == GantryState::Holding,
+		"front arrival immediately completes despite front speed and rear position error");
+	sim.Step(GantryRequest::LowerRear);
+	Check(sim.gantry.Status().state == GantryState::Moving, "rear trajectory must run");
+	// Follow the rear trajectory with the simulated plant.
+	for (unsigned int i = 0; i < 500 && sim.gantry.Status().state == GantryState::Moving; ++i) {
+		sim.Simulate();
+	}
+	Check(sim.gantry.Status().state == GantryState::Holding && sim.gantry.Status().fault == GantryFault::None,
+		"rear phase completes after its trajectory with the front at target");
+}
+
+void CheckRearIndependentLoops()
+{
+	Simulation a;
+	Simulation b;
+	a.ZeroAndRaise();
+	b.ZeroAndRaise();
+	// With identical rear-left feedback, changing only the rear-right speed
+	// must not alter the rear-left command: each rear axis owns its speed loop.
+	for (auto* sim : {&a, &b}) {
+		for (auto slot : kSlots) {
+			sim->robot.joints[slot].vel_rad_s = 0.0F;
+		}
+		sim->robot.joints[kSlots[2]].vel_rad_s = 2.0F;
+	}
+	b.robot.joints[kSlots[3]].vel_rad_s = 1.0F;
+	a.Step();
+	b.Step();
+	Check(a.output.command[kSlots[2]] == b.output.command[kSlots[2]] &&
+	      a.output.command[kSlots[3]] != b.output.command[kSlots[3]],
+	      "the two rear axes must use independent speed loops");
+
 	Simulation balanced;
 	Simulation split;
 	for (auto* sim : {&balanced, &split}) {
-		sim->Step(GantryRequest::Zero);
+		sim->ZeroAndRaise();
 		sim->Step(GantryRequest::LowerRear);
 	}
 	// Opposite shaft directions map to the same mechanism direction.
 	balanced.robot.joints[kSlots[2]].vel_rad_s = 1.0F;
 	balanced.robot.joints[kSlots[3]].vel_rad_s = -1.0F;
-	split.robot.joints[kSlots[2]].vel_rad_s = 2.0F;
-	split.robot.joints[kSlots[3]].pos_total_rad = -0.2F;
+	split.robot.joints[kSlots[2]].vel_rad_s = 1.0F;
+	split.robot.joints[kSlots[3]].vel_rad_s = -1.0F;
 	split.robot.joints[kSlots[2]].pos_total_rad = -0.2F;
+	split.robot.joints[kSlots[3]].pos_total_rad = 0.2F;
 	balanced.Step();
 	split.Step();
-	Check(split.output.command[kSlots[2]] == -split.output.command[kSlots[3]] &&
-	      split.output.command[kSlots[2]] == balanced.output.command[kSlots[2]] &&
-	      split.output.command[kSlots[2]] < 0.0F,
-	      "the rear motors must share one correction from the mean mechanism speed");
+	Check(split.gantry.Status().fault != GantryFault::Synchronization,
+	      "matched rear motion must not trigger a synchronization fault");
 	split.robot.joints[kSlots[3]].pos_total_rad = -0.6F;
 	split.Step();
 	Check(split.gantry.Status().fault == GantryFault::Synchronization &&
@@ -251,7 +383,7 @@ void CheckRearSharedLoop()
 	      "rear travel disparity must stop the moving pair independently of mean speed");
 
 	Simulation hold;
-	hold.Step(GantryRequest::Zero);
+	hold.ZeroAndRaise();
 	hold.Step(GantryRequest::LowerAll);
 	hold.WaitUntil(GantryState::Holding, GantryPhase::LowerAll);
 	hold.robot.joints[kSlots[2]].pos_total_rad = hold.config.sync_stop_mm;
@@ -261,7 +393,7 @@ void CheckRearSharedLoop()
 
 	for (std::size_t missing : {2U, 3U}) {
 		Simulation stale;
-		stale.Step(GantryRequest::Zero);
+		stale.ZeroAndRaise();
 		stale.Step(GantryRequest::RaiseAll);
 		stale.robot.joints[kSlots[missing]].feedback_time_ns -= 60000000ULL;
 		stale.robot.time_ns += 10000000ULL;
@@ -275,7 +407,7 @@ void CheckRearSharedLoop()
 void CheckFaults()
 {
 	Simulation correction;
-	correction.Step(GantryRequest::Zero);
+	correction.ZeroAndRaise();
 	correction.Step(GantryRequest::RaiseAll);
 	correction.robot.joints[kSlots[0]].pos_total_rad += 0.20F;
 	correction.Step();
@@ -283,7 +415,7 @@ void CheckFaults()
 	      "the leading axis must get a smaller mechanism-direction command");
 
 	Simulation sim;
-	sim.Step(GantryRequest::Zero);
+	sim.ZeroAndRaise();
 	sim.Step(GantryRequest::RaiseAll);
 	sim.robot.joints[kSlots[0]].pos_total_rad += 0.95F;
 	sim.Step();
@@ -314,7 +446,7 @@ void CheckFaults()
 	      "loss of feedback must invalidate the previous zero");
 
 	Simulation expired;
-	expired.Step(GantryRequest::Zero);
+	expired.ZeroAndRaise();
 	expired.Step(GantryRequest::RaiseAll);
 	expired.WaitUntil(GantryState::Holding, GantryPhase::RaiseAll);
 	expired.mask = 0U;
@@ -333,7 +465,7 @@ void CheckFaults()
 	      "stale retreat support must stop travel while feedback still permits holding");
 
 	Simulation interrupted;
-	interrupted.Step(GantryRequest::Zero);
+	interrupted.ZeroAndRaise();
 	interrupted.Step(GantryRequest::RaiseAll);
 	interrupted.Step(GantryRequest::Stop);
 	Check(interrupted.gantry.Status().fault == GantryFault::Stopped, "stop must latch the action");
@@ -348,104 +480,305 @@ void CheckFaults()
 void CheckConsole()
 {
 	std::string error;
-	GantryRequest request = GantryRequest::None;
-	unsigned int mask = 0;
-	const std::pair<const char*, GantryRequest> motions[] = {
-		{"gantry raise_all", GantryRequest::RaiseAll},
-		{"gantry raise_front", GantryRequest::RaiseFront},
-		{"gantry raise_rear", GantryRequest::RaiseRear},
-		{"gantry lower_all", GantryRequest::LowerAll},
-		{"gantry lower_front", GantryRequest::LowerFront},
-		{"gantry lower_rear", GantryRequest::LowerRear},
-	};
-	for (const auto& motion : motions) {
-		Check(command::ParseLine(motion.first, nullptr, 0, Limits{}, error, request, mask) ==
-		      Action::Gantry && request == motion.second, "bash command must select one motion");
+	for (const char* line : {"gantry raise_all", "gantry raise_front", "gantry raise_rear",
+		"gantry lower_all", "gantry lower_front", "gantry lower_rear", "gantry zero",
+		"gantry retreat", "gantry stop", "gantry release", "gantry support 128"}) {
+		Check(command::ParseLine(line, nullptr, 0, Limits{}, error) == Action::Error,
+			"console must reject gantry control");
 	}
-	Check(command::ParseLine("gantry up", nullptr, 0, Limits{}, error, request, mask) == Action::Error &&
-	      command::ParseLine("gantry down", nullptr, 0, Limits{}, error, request, mask) == Action::Error,
-	      "legacy full-cycle commands must be rejected");
-	Check(command::ParseLine("gantry support 256\n", nullptr, 0, Limits{}, error, request, mask) ==
-	      Action::Error, "the support mask is bounded");
+	MotorCommand lift{};
+	const MotorRole role = MotorRole::LiftFront;
+	CommandTarget target{&lift, 1U, &role, 1U};
+	Check(command::ParseLine("t 0 1", &target, 1U, Limits{}, error) == Action::Error &&
+		lift.torque_nm == 0.0F, "manual motor command must not drive a lift slot");
+	Check(command::ParseLine("gantry status", nullptr, 0, Limits{}, error) ==
+		Action::GantryStatus, "console must retain gantry diagnostics");
 }
 
 void CheckRobotControlOwnership()
 {
 	RobotControlConfig config;
 	config.gantry = MakeConfig();
+	config.chassis.yaw_zero_rad = 0.0F; // Straight stick input drives all four wheels in this fixture.
+	config.gantry.sync_stop_mm = 9.0F; // Feedback fixture steps directly to each target.
 	RobotControl control(config, kBoard1MotorRoles, kBoard1MotorRoleCount);
-	BoardControl& board = control;
 	RobotState robot{};
-	robot.operational = true;
-	robot.link_up = true;
-	robot.robot_enabled = true;
-	robot.remote.valid = true;
-	robot.remote.left_switch = 1U;
+	robot.operational = robot.link_up = robot.robot_enabled = robot.remote.valid = true;
 	robot.joint_count = kBoard1MotorRoleCount;
 	robot.dt_s = kDt;
 	robot.time_ns = 1000000000ULL;
-	robot.joints[1].valid = true;
 	MotorOutput output;
-	const auto step = [&](GantryRequest request) {
+	const auto step = [&] {
 		robot.time_ns += 10000000ULL;
 		for (const auto slot : kSlots) {
 			robot.joints[slot].valid = true;
 			robot.joints[slot].feedback_time_ns = robot.time_ns;
 		}
-		robot.gantry_request = request;
-		robot.gantry_support = {kGantrySupportMask, robot.time_ns};
-		board.Step(robot, output);
+		control.Step(robot, output);
 	};
-	step(GantryRequest::None);
-	Check(output.command[1] > 0.0F, "normal control must run before gantry takeover");
-	step(GantryRequest::Zero);
-	step(GantryRequest::LowerAll); // This target is already at the calibrated zero.
-	for (int i = 0; i < 10; ++i) {
-		step(GantryRequest::None);
-	}
-	const auto wheel = control.WheelSlot(0);
-	robot.joints[wheel].valid = true;
-	// Board 1 yaw feedback with the head aligned to the chassis.
-	robot.joints[0].valid = true;
-	robot.joints[0].sample_count = 1U;
-	robot.joints[0].pos_rad = config.chassis.yaw_zero_rad;
-	robot.remote.chassis_x = 0.5F;
-	step(GantryRequest::None);
-	Check(control.GetGantryStatus().state == GantryState::Holding && output.enable &&
-	      output.block_manual && output.command[wheel] != 0.0F,
-	      "the chassis must respond during position hold");
-	for (std::size_t i = 0; i < kSlots.size(); ++i) {
-		Check(output.command[kSlots[i]] == kDirections[i] * config.gantry.axes[i].support_bias,
-		      "chassis commands must preserve each lift holding output");
-	}
-	step(GantryRequest::RaiseAll);
-	Check(control.GetGantryStatus().OwnsAxes() && output.block_manual &&
-	      output.command[1] == 0.0F && output.command[wheel] == 0.0F &&
-	      output.command[kSlots[0]] > 0.0F, "RobotControl must select the gantry output");
-
-	control.Reset();
-	robot.joints[kSlots[0]].vel_rad_s = 0.3F;
-	step(GantryRequest::Stop);
-	Check(control.GetGantryStatus().state == GantryState::Stopping &&
-	      output.command[wheel] == 0.0F, "deceleration must still interlock the chassis");
-	robot.robot_enabled = false;
-	step(GantryRequest::None);
-	Check(control.GetGantryStatus().state == GantryState::Disarmed && !output.enable,
-	      "remote stop must cut power during deceleration");
-	for (auto slot : kSlots) {
-		Check(output.command[slot] == 0.0F, "remote stop must remove PI and bias on every lift");
-	}
+	robot.remote.stairs_pressed = true;
+	robot.joints[kSlots[0]].vel_rad_s = 1.0F;
+	for (int i = 0; i < 20; ++i) step();
+	Check(!control.GetGantryStatus().zeroed, "motion must delay startup zero");
 	robot.joints[kSlots[0]].vel_rad_s = 0.0F;
-	step(GantryRequest::Release);
-	Check(!control.GetGantryStatus().OwnsAxes() && !output.block_manual && !output.enable,
-	      "release must relinquish the gantry and respect normal motion gates");
+	for (int i = 0; i < 20; ++i) step();
+	Check(control.GetGantryStatus().zeroed &&
+	      control.GetGantryStatus().state == GantryState::Holding &&
+	      control.GetGantryStatus().phase == GantryPhase::ZeroRaise,
+	      "startup zero must enter the automatic raise phase");
+	for (std::size_t i = 0; i < kGantryAxes; ++i) {
+		robot.joints[kSlots[i]].pos_total_rad = kDirections[i] * config.gantry.zero_raise_mm;
+	}
+	for (int i = 0; i < 800 && control.GetGantryStatus().state == GantryState::Moving; ++i) step();
+	Check(control.GetGantryStatus().state == GantryState::Holding &&
+	      control.GetGantryStatus().phase == GantryPhase::ZeroRaise,
+	      "the startup raise must finish at the zero-raise target");
+	for (std::size_t i = 0; i < 4; ++i) robot.joints[control.WheelSlot(i)].valid = true;
+	const auto& status = control.GetGantryStatus();
+	const auto run = [&](bool up, const std::array<GantryPhase, 3>& phases) {
+		if (!up) {
+			/* The operator drives the chassis for the whole descent. */
+			robot.remote.chassis_x = 0.5F;
+		}
+		robot.remote.stairs_pressed = false;
+		step();
+		robot.remote.stairs_pressed = true;
+		step();
+		for (std::size_t n = 0; n < phases.size(); ++n) {
+			const auto phase = phases[n];
+			Check(status.phase == phase && status.state == GantryState::Moving, "phase order");
+			if (up && n == 2) robot.remote.chassis_x = 0.5F;
+			const auto pose = config.gantry.targets_mm[static_cast<std::size_t>(phase)];
+			for (std::size_t i = 0; i < kSlots.size(); ++i) {
+				const bool front = i < 2;
+				if ((front && (phase == GantryPhase::RaiseRear || phase == GantryPhase::LowerRear)) ||
+				    (!front && (phase == GantryPhase::RaiseFront || phase == GantryPhase::LowerFront))) continue;
+				robot.joints[kSlots[i]].pos_total_rad = kDirections[i] * pose[i / 2];
+			}
+			/* C-0 through C-3; only the rear pair pushes during a climb. */
+			const std::array<float, 4> push_current{
+				0.0F, 0.0F, config.stair_rear_current_a[0],
+				config.stair_rear_current_a[1]};
+			for (int ticks = 0; ticks < 800 && status.state == GantryState::Moving; ++ticks) {
+				for (std::size_t i = 0; i < 4; ++i) {
+					if (!up) {
+						Check(output.command[control.WheelSlot(i)] != 0.0F,
+							"the remote must drive the chassis while the lift descends");
+					} else {
+						const float amps = phase == GantryPhase::RaiseFront ? push_current[i] : 0.0F;
+						Check(output.command[control.WheelSlot(i)] == amps, "stair wheel current");
+					}
+				}
+				step();
+			}
+			Check(status.state == GantryState::Holding && status.fault == GantryFault::None, "phase completion");
+			if (n < 2) {
+				const auto holding_since = robot.time_ns;
+				while (robot.time_ns - holding_since < 3000000000ULL) {
+					Check(status.phase == phase && status.state == GantryState::Holding, "three second dwell");
+					for (std::size_t i = 0; i < 4; ++i) {
+						if (!up) {
+							Check(output.command[control.WheelSlot(i)] != 0.0F,
+								"the remote must keep the chassis through the descent dwell");
+						} else {
+							Check(output.command[control.WheelSlot(i)] == push_current[i],
+								"dwell wheel current");
+						}
+					}
+					step();
+				}
+				Check(status.phase == phases[n + 1] && status.state == GantryState::Moving,
+					"start next phase exactly three seconds after entering Holding");
+			}
+		}
+		for (std::size_t i = 0; i < 4; ++i) {
+			if (up) {
+				Check(output.command[control.WheelSlot(i)] == 0 && output.command[kSlots[i]] != 0,
+					"completion must release wheels while holding lifts");
+			} else {
+				Check(output.command[control.WheelSlot(i)] != 0.0F && output.command[kSlots[i]] != 0,
+					"descent completion must leave the chassis with the remote");
+			}
+		}
+		step();
+		Check(status.state == GantryState::Holding, "held switch must not start another run");
+		for (std::size_t i = 0; i < 4; ++i) {
+			Check(output.command[control.WheelSlot(i)] != 0.0F, "held stick must regain wheel control next cycle");
+		}
+		robot.remote.chassis_x = 0.0F;
+	};
+	run(true, {GantryPhase::RaiseAll, GantryPhase::RaiseFront, GantryPhase::RaiseRear});
+	run(false, {GantryPhase::LowerRear, GantryPhase::LowerFront, GantryPhase::LowerAll});
+	robot.remote.stairs_pressed = false;
+	step();
+	robot.remote.stairs_pressed = true;
+	step();
+	for (int i = 0; i < 450; ++i) step();
+	Check(status.phase == GantryPhase::RaiseAll && status.state == GantryState::Moving,
+		"stalled axes must not complete on the trajectory clock");
+	robot.robot_enabled = false;
+	step();
+	Check(status.state == GantryState::Disarmed && !output.enable,
+		"remote disable must immediately cut stair outputs");
+	for (float command : output.command) Check(command == 0.0F, "disabled outputs must be zero");
+	robot.robot_enabled = true;
+	step();
+	Check(status.state == GantryState::Disarmed, "reconnect with held switch must not restart");
+}
+
+void CheckChassisAfterGantryFault()
+{
+	RobotControlConfig config;
+	config.gantry = MakeConfig();
+	config.chassis.yaw_zero_rad = 0.0F;
+	config.gantry.sync_stop_mm = 9.0F;
+	RobotControl control(config, kBoard1MotorRoles, kBoard1MotorRoleCount);
+	RobotState robot{};
+	robot.operational = robot.link_up = robot.robot_enabled = robot.remote.valid = true;
+	robot.joint_count = kBoard1MotorRoleCount;
+	robot.dt_s = kDt;
+	robot.time_ns = 1000000000ULL;
+	for (std::size_t i = 0; i < kChassisWheelCount; ++i) {
+		robot.joints[control.WheelSlot(i)].valid = true;
+	}
+	MotorOutput output;
+	bool rear_feedback = true;
+	const auto step = [&] {
+		robot.time_ns += 10000000ULL;
+		for (std::size_t slot : kSlots) {
+			robot.joints[slot].valid = true;
+			if (rear_feedback || (slot != kSlots[2] && slot != kSlots[3])) {
+				robot.joints[slot].feedback_time_ns = robot.time_ns;
+			}
+		}
+		for (std::size_t i = 0; i < kChassisWheelCount; ++i) {
+			robot.joints[control.WheelSlot(i)].feedback_time_ns = robot.time_ns;
+		}
+		control.Step(robot, output);
+	};
+	for (int i = 0; i < 20; ++i) step();
+	Check(control.GetGantryStatus().zeroed, "the fixture must record the startup zero");
+	for (std::size_t i = 0; i < kGantryAxes; ++i) {
+		robot.joints[kSlots[i]].pos_total_rad = kDirections[i] * config.gantry.zero_raise_mm;
+	}
+	for (int i = 0; i < 800 && control.GetGantryStatus().state == GantryState::Moving; ++i) step();
+	Check(control.GetGantryStatus().state == GantryState::Holding &&
+	      control.GetGantryStatus().phase == GantryPhase::ZeroRaise,
+	      "the startup raise must finish before the stair sequence");
+	for (auto phase : {GantryPhase::RaiseAll, GantryPhase::RaiseFront, GantryPhase::RaiseRear}) {
+		robot.remote.stairs_pressed = false;
+		step();
+		robot.remote.stairs_pressed = true;
+		step();
+		const auto pose = config.gantry.targets_mm[static_cast<std::size_t>(phase)];
+		for (std::size_t i = 0; i < kSlots.size(); ++i) {
+			const bool front = i < 2;
+			if ((front && (phase == GantryPhase::RaiseRear || phase == GantryPhase::LowerRear)) ||
+			    (!front && (phase == GantryPhase::RaiseFront || phase == GantryPhase::LowerFront))) continue;
+			robot.joints[kSlots[i]].pos_total_rad = kDirections[i] * pose[i / 2];
+		}
+		for (int ticks = 0; ticks < 800 && control.GetGantryStatus().state == GantryState::Moving; ++ticks) {
+			step();
+		}
+		const auto holding_since = robot.time_ns;
+		while (robot.time_ns - holding_since < 3000000000ULL) step();
+	}
+	step();
+	Check(control.GetGantryStatus().state == GantryState::Holding &&
+	      control.GetGantryStatus().fault == GantryFault::None, "the run must complete cleanly");
+	robot.remote.stairs_pressed = false;
+	step();
+
+	/* One stale rear-lift frame latches the fault and invalidates the zero. */
+	rear_feedback = false;
+	for (int i = 0; i < 10; ++i) step();
+	rear_feedback = true;
+	for (int i = 0; i < 5; ++i) step();
+	Check(control.GetGantryStatus().fault == GantryFault::Feedback,
+	      "stale lift feedback must latch the fault");
+
+	/* The lift keeps a fault, but the chassis must follow the remote again. */
+	robot.remote.chassis_x = 0.5F;
+	step();
+	bool driven = false;
+	for (std::size_t i = 0; i < kChassisWheelCount; ++i) {
+		driven = driven || output.command[control.WheelSlot(i)] != 0.0F;
+	}
+	Check(driven && output.enable, "the remote must regain the chassis after a gantry fault");
+	robot.remote.chassis_x = 0.0F;
+}
+
+void CheckHeadFrameChassis()
+{
+	/*
+	 * The yaw joint counts up when the head turns left (counter-clockwise),
+	 * the same direction the head IMU reports, so Heading() is positive with
+	 * the head on the left. At +90 degrees of joint angle the head points
+	 * left: a forward stick must drive body +y (left), and a left stick must
+	 * drive body -x (backward).
+	 */
+	ChassisConfig config;
+	config.yaw_zero_rad = 0.0F;
+	const auto wheels = [&config](float x, float y, float head_yaw) {
+		Chassis chassis{};
+		chassis.Configure(config);
+		ChassisCommand command{};
+		command.x = x;
+		command.y = y;
+		WheelTarget out{};
+		chassis.Update(command, head_yaw, true, kDt, out);
+		return out;
+	};
+	const float quarter_turn = 1.57079632679F;
+	const auto same_wheels = [&](float head_x, float head_y,
+				     float body_x, float body_y) {
+		const WheelTarget turned = wheels(head_x, head_y, quarter_turn);
+		const WheelTarget straight = wheels(body_x, body_y, 0.0F);
+		for (std::size_t i = 0; i < kChassisWheelCount; ++i) {
+			Check(std::fabs(turned.motor_rpm[i] - straight.motor_rpm[i]) < 0.01F,
+			      "head-frame sticks must rotate into the chassis frame");
+		}
+	};
+	same_wheels(1.0F, 0.0F, 0.0F, 1.0F);  /* forward stick -> body left */
+	same_wheels(0.0F, 1.0F, -1.0F, 0.0F); /* left stick -> body backward */
+}
+
+void CheckYawFeedbackSigns()
+{
+	/*
+	 * Both loops must pull in the same direction: positive heading (head to
+	 * the chassis' left) asks for positive, counter-clockwise chassis yaw;
+	 * and a head spinning counter-clockwise faster than its target gets
+	 * negative torque to slow it. A flipped sign is positive feedback.
+	 */
+	HeadingFollow follow;
+	HeadingFollowConfig follow_config;
+	follow.Configure(follow_config);
+	Check(follow.Update(0.2F, 0.0F, true) > 0.0F,
+	      "heading follow must command counter-clockwise chassis yaw for positive heading");
+
+	Gimbal gimbal;
+	GimbalConfig gimbal_config;
+	gimbal_config.mode = GimbalMode::Cascade; /* test the IMU cascade signs */
+	gimbal.Configure(gimbal_config);
+	JointState motor{};
+	motor.valid = true;
+	ImuState imu{};
+	imu.valid = true;
+	imu.yaw_rad = 0.0F;
+	float torque = 0.0F;
+	Check(gimbal.Update({}, motor, imu, kDt, torque) && torque == 0.0F,
+	      "gimbal cascade must first hold the current heading");
+	imu.yaw_rad = 0.1F; /* +2 rad/s of counter-clockwise head rate, dt = 0.05 s */
+	Check(gimbal.Update({}, motor, imu, 0.05F, torque) && torque < 0.0F,
+	      "gimbal cascade must brake counter-clockwise head rotation");
 }
 
 void CheckRemoteDisable()
 {
 	for (const bool wait_for_hold : {false, true}) {
 		Simulation sim;
-		sim.Step(GantryRequest::Zero);
+		sim.ZeroAndRaise();
 		sim.Step(GantryRequest::RaiseAll);
 		if (wait_for_hold) {
 			sim.WaitUntil(GantryState::Holding, GantryPhase::RaiseAll);
@@ -462,7 +795,8 @@ void CheckRemoteDisable()
 		sim.Step();
 		Check(!sim.output.enable, "reenabling the remote must not replay the old target");
 		sim.Step(GantryRequest::LowerAll);
-		Check(sim.gantry.Status().state == GantryState::Moving && sim.output.enable,
+		const auto expected = wait_for_hold ? GantryState::Moving : GantryState::Holding;
+		Check(sim.gantry.Status().state == expected && sim.output.enable,
 		      "a fresh motion request can start from the measured position");
 	}
 }
@@ -571,18 +905,27 @@ void CheckRoleBinding()
 	robot.dt_s = kDt;
 	robot.time_ns = 1000000000ULL;
 	MotorOutput output;
-	const auto step = [&](GantryRequest request) {
+	robot.remote.valid = true;
+	const auto step = [&] {
 		robot.time_ns += 10000000ULL;
 		for (std::size_t slot : GantrySlots{{6, 8, 1, 3}}) {
 			robot.joints[slot].valid = true;
 			robot.joints[slot].feedback_time_ns = robot.time_ns;
 		}
-		robot.gantry_request = request;
-		robot.gantry_support = {kGantrySupportMask, robot.time_ns};
 		control.Step(robot, output);
 	};
-	step(GantryRequest::Zero);
-	step(GantryRequest::RaiseAll);
+	for (int i = 0; i < 10; ++i) step();
+	const GantrySlots ordered_slots{{6, 8, 1, 3}};
+	for (std::size_t i = 0; i < kGantryAxes; ++i) {
+		robot.joints[ordered_slots[i]].pos_total_rad =
+			kDirections[i] * config.gantry.zero_raise_mm;
+	}
+	for (int i = 0; i < 800 && control.GetGantryStatus().state == GantryState::Moving; ++i) step();
+	Check(control.GetGantryStatus().state == GantryState::Holding &&
+	      control.GetGantryStatus().phase == GantryPhase::ZeroRaise,
+	      "the role fixture must finish the startup raise");
+	robot.remote.stairs_pressed = true;
+	step();
 	Check(output.command[6] > 0.0F && output.command[8] < 0.0F &&
 	      output.command[1] > 0.0F && output.command[3] < 0.0F,
 	      "gantry must use the role table slots in front/rear order");
@@ -607,10 +950,15 @@ void CheckRoleBinding()
 int main()
 {
 	CheckManualMotions();
-	CheckRearSharedLoop();
+	CheckZeroAutoRaise();
+	CheckActiveAxisArrival();
+	CheckRearIndependentLoops();
 	CheckFaults();
 	CheckConsole();
 	CheckRobotControlOwnership();
+	CheckChassisAfterGantryFault();
+	CheckHeadFrameChassis();
+	CheckYawFeedbackSigns();
 	CheckRemoteDisable();
 	CheckInhibitedCanOutput();
 	CheckCubeMarsEnableOnce();

@@ -126,6 +126,9 @@ Action CheckAndStore(const MotorCommand& command, unsigned int slave,
 	if (motor >= target.motor_count) {
 		return Reject(error, "motor index out of range");
 	}
+	if (target.roles && motor < target.role_count && IsGantryMotor(target.roles[motor])) {
+		return Reject(error, "lift axes use the remote switch");
+	}
 	if (!std::isfinite(command.torque_nm)) {
 		return Reject(error, "command must be finite");
 	}
@@ -134,12 +137,7 @@ Action CheckAndStore(const MotorCommand& command, unsigned int slave,
 					     ? "current above the limit (-A)"
 					     : "torque above the limit (-t)");
 	}
-	timespec now{};
-	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
-		return Reject(error, "failed to timestamp motor command");
-	}
 	target.motors[motor] = command;
-	target.motors[motor].issued_ns = static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
 	return Action::Command;
 }
 
@@ -206,8 +204,7 @@ namespace hr::command {
 
 Action ParseLine(const char* line, CommandTarget* targets,
 		 std::size_t target_count, const Limits& limits,
-		 std::string& error, GantryRequest& gantry_request,
-		 unsigned int& gantry_support)
+		 std::string& error)
 {
 	error.clear();
 	const std::vector<std::string> words = SplitWords(line);
@@ -240,31 +237,11 @@ Action ParseLine(const char* line, CommandTarget* targets,
 		return Reject(error, "usage: ctl on|off");
 	}
 	if (words[0] == "gantry") {
-		if (words.size() == 3U && words[1] == "support" &&
-		    words[2].front() != '-' && ParseUInt(words[2], gantry_support) &&
-		    gantry_support <= kGantrySupportMask) {
-			return Action::GantrySupport;
+		if (words.size() == 2U && words[1] == "status") {
+			return Action::GantryStatus;
 		}
-		if (words.size() == 2U) {
-			if (words[1] == "status") {
-				return Action::GantryStatus;
-			}
-			const std::pair<const char*, GantryRequest> commands[] = {
-				{"zero", GantryRequest::Zero}, {"stop", GantryRequest::Stop},
-				{"raise_all", GantryRequest::RaiseAll}, {"raise_front", GantryRequest::RaiseFront},
-				{"raise_rear", GantryRequest::RaiseRear}, {"lower_rear", GantryRequest::LowerRear},
-				{"lower_front", GantryRequest::LowerFront}, {"lower_all", GantryRequest::LowerAll},
-				{"retreat", GantryRequest::Retreat}, {"release", GantryRequest::Release},
-			};
-			for (const auto& command : commands) {
-				if (words[1] == command.first) {
-					gantry_request = command.second;
-					return Action::Gantry;
-				}
-			}
-		}
-		return Reject(error, "usage: gantry raise_all|raise_front|raise_rear|lower_rear|lower_front|lower_all|"
-				     "zero|stop|retreat|release|status|support <mask>");
+		return Reject(error, "gantry motions use the remote switch; usage: gantry status");
+
 	}
 	if (words[0] == "h") {
 		return words.size() == 1U
@@ -296,10 +273,7 @@ void PrintHelp(std::ostream& out, std::size_t slave_count,
 	    << limits.current_a << " A (ignored while ctl is on)\n"
 	    << "  z [<slave>]                            zero every motor, or one slave\n"
 	    << "  ctl on|off                             run the control loop (on at startup)\n"
-	    << "  gantry raise_all|raise_front|raise_rear  raise all, front or rear\n"
-	    << "  gantry lower_all|lower_front|lower_rear  lower all, front or rear\n"
-	    << "  gantry zero|stop|retreat|release|status\n"
-	    << "  gantry support <mask>                  publish live support permissions\n"
+	    << "  gantry status                          show lift state and feedback\n"
 	    << "  p on|off                               motor status printing\n"
 	    << "  h                                      this help\n"
 	    << "  q                                      zero, then quit\n";

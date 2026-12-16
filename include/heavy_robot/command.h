@@ -33,9 +33,7 @@ enum class Action {
 	PrintOff,
 	ControlOn,
 	ControlOff,
-	Gantry,
 	GantryStatus,
-	GantrySupport,
 	Help,
 	Quit,
 	Error,
@@ -62,8 +60,7 @@ namespace command {
  */
 Action ParseLine(const char* line, CommandTarget* targets,
 		 std::size_t target_count, const Limits& limits,
-		 std::string& error, GantryRequest& gantry_request,
-		 unsigned int& gantry_support);
+		 std::string& error);
 
 /* One slot's display name from the topology row; null past the named slots. */
 const char* MotorName(const SlaveInstance& instance, std::size_t index);

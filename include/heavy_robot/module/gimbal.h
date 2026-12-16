@@ -14,6 +14,9 @@
 #ifndef HEAVY_ROBOT_MODULE_GIMBAL_H_
 #define HEAVY_ROBOT_MODULE_GIMBAL_H_
 
+#include <atomic>
+#include <cstdint>
+
 #include "heavy_robot/algorithm/pid.h"
 #include "heavy_robot/model/robot_state.h"
 
@@ -43,13 +46,19 @@ struct GimbalConfig {
 
 	float torque_sign = 1.0F;         /* 方向*/
 	float angle_kp = 5.0F;            /* 角度增益 */
-	PidGains rate_gains{1.0F, 0.05F, 0.0F}; /*速度环PID增益*/
+	PidGains rate_gains{0.5F, 0.1F, 0.0F}; /*速度环PID增益*/
 	
 	float max_torque_nm = 3.0F; /*最大扭矩 */
 	float rate_integral_nm = 0.2F;/*速度环积分限幅 */
 	float max_lead_rad = 0.5F;        /* 满误差 */
 	/* 开环力矩最大增速 */
 	float max_torque_rate_nm_s = 30.0F;
+
+	/*
+	 * A vision target is honoured while it is refreshed at least this often.
+	 * After the timeout the stick takes over again. 0 disables vision input.
+	 */
+	float vision_timeout_s = 0.2F;
 };
 
 class Gimbal {
@@ -59,7 +68,18 @@ public:
 	bool Update(const GimbalCommand& command, const JointState& motor,
 		    const ImuState& imu, float dt_s, float& torque_nm);
 
+	/*
+	 * Absolute yaw target angle in radians, in the frame the active mode holds:
+	 * Encoder mode uses the yaw motor's multi-turn angle (JointState::
+	 * pos_total_rad), Cascade mode uses the IMU yaw (-pi..pi). Call it whenever
+	 * a new target arrives; stop refreshing to let the stick take over after
+	 * vision_timeout_s. Non-finite targets are treated as invalid.
+	 */
+	void SetVisionTarget(float yaw_rad, bool valid = true);
+
 private:
+	bool VisionActive(float dt_s);
+
 	bool UpdateOpenLoop(const GimbalCommand& command, float dt_s,
 			    float& torque_nm);
 	bool UpdateEncoder(const GimbalCommand& command, const JointState& motor,
@@ -74,6 +94,13 @@ private:
 	float open_loop_torque_nm_ = 0.0F;
 	bool running_ = false;
 	bool have_yaw_ = false;
+
+	/* Vision input, written by another thread, read by the control loop. */
+	std::atomic<float> vision_target_rad_{0.0F};
+	std::atomic<std::uint32_t> vision_seq_{0U};
+	std::atomic<bool> vision_valid_{false};
+	std::uint32_t vision_seq_seen_ = 0U;
+	float vision_age_s_ = 0.0F;
 };
 
 } // namespace hr

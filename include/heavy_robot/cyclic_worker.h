@@ -13,6 +13,10 @@
 #include "heavy_robot/control/control_config.h"
 #include "heavy_robot/profile.h"
 
+namespace ipc {
+class Mailbox;
+}
+
 namespace hr {
 
 class EcatMaster;
@@ -55,6 +59,14 @@ public:
 	 */
 	LauncherControl* Launcher() const;
 
+	/*
+	 * Optional vision shared memory (owned by Application, must outlive the
+	 * cyclic thread). Call before Start(). The loop publishes yaw/pitch motor
+	 * state and the IMU quaternion every cycle and feeds received targets to
+	 * the controllers; lock-free, so it is safe in the realtime loop.
+	 */
+	void SetVisionMailbox(ipc::Mailbox* mailbox);
+
 private:
 	static void* ThreadMain(void* context);
 	void Run();
@@ -74,6 +86,7 @@ private:
 	ControlConfig control_config_{};
 	/* Owned by the application so the status printer can show it too. */
 	std::atomic<bool>& control_enabled_;
+	ipc::Mailbox* vision_ = nullptr;
 
 	pthread_t thread_{};
 	bool started_ = false;

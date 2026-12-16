@@ -40,8 +40,7 @@ std::int16_t BigEndian16(const std::uint8_t* bytes)
 
 } // namespace
 
-bool DecodeImu(const std::uint8_t* data, std::size_t length,
-	       ImuSample& sample)
+bool DecodeImu(const std::uint8_t* data, std::size_t length,ImuSample& sample)
 {
 	if (data == nullptr || length < wire::kImuSampleBytes) {
 		return false;
@@ -49,17 +48,10 @@ bool DecodeImu(const std::uint8_t* data, std::size_t length,
 	ImuSample decoded{};
 
 	for (int axis = 0; axis < 3; ++axis) {
-		decoded.accel_g[axis] =
-			static_cast<float>(BigEndian16(data + axis * 2)) /
-			kImuAccelLsbPerG;
-		decoded.gyro_dps[axis] =
-			static_cast<float>(BigEndian16(data + 6 + axis * 2)) /
-			kImuGyroLsbPerDps;
+		decoded.accel_g[axis] =static_cast<float>(BigEndian16(data + axis * 2)) /kImuAccelLsbPerG; //加速度
+		decoded.gyro_dps[axis] =static_cast<float>(BigEndian16(data + 6 + axis * 2)) /kImuGyroLsbPerDps; //角速度
 	}
-	decoded.temperature_c =
-		static_cast<float>(BigEndian16(data + 12)) / kImuTempLsbPerC +
-		kImuTempOffsetC;
-
+	decoded.temperature_c =static_cast<float>(BigEndian16(data + 12)) / kImuTempLsbPerC +kImuTempOffsetC;
 	sample = decoded;
 	return true;
 }
@@ -174,9 +166,8 @@ void ImuDecoder::TrackBias(const ImuSample& raw)
 bool ImuDecoder::Update(const wire::ImuSample& sample,
 			std::uint64_t now_ns, ImuState& state)
 {
-	const bool new_sample =
-		sample.valid != 0U && sample.length >= wire::kImuSampleBytes &&
-		(!seq_seen_ || sample.seq != last_seq_);
+	const bool new_sample =sample.valid != 0U && sample.length >= wire::kImuSampleBytes 
+	&&(!seq_seen_ || sample.seq != last_seq_);
 	bool integrated = false;
 
 	if (new_sample) {
@@ -185,41 +176,34 @@ bool ImuDecoder::Update(const wire::ImuSample& sample,
 		ImuSample raw;
 
 		if (DecodeImu(sample.data, sample.length, raw)) {
-			if (!bias_.done) {
-				/* Attitude stays unavailable until calibration ends. */
+			if (!bias_.done) 
+			{
 				UpdateBias(raw, sample.timestamp_ms);
 				have_ = false;
-			} else {
-				TrackBias(raw);
-				/*
-				 * Use the sensor timestamp (milliseconds) for
-				 * dt: the sample rate is 1 kHz, while the master
-				 * sees the newest sample once per PDO cycle.
-				 */
-				const std::uint64_t sample_ns =
-					static_cast<std::uint64_t>(
-						sample.timestamp_ms) *
-					1000000ULL;
-				const float gyro[3] = {
-					(raw.gyro_dps[0] -
-					 bias_.bias_dps[0]) *
-						kDegToRad,
-					(raw.gyro_dps[1] -
-					 bias_.bias_dps[1]) *
-						kDegToRad,
-					(raw.gyro_dps[2] -
-					 bias_.bias_dps[2]) *
-						kDegToRad,
+			} 
+			else 
+			{
+				TrackBias(raw);//运行时的漂移纠正
+				const std::uint64_t sample_ns =static_cast<std::uint64_t>(sample.timestamp_ms) *1000000ULL;
+				const float gyro[3] = 
+				{
+					(raw.gyro_dps[0] -bias_.bias_dps[0]) *kDegToRad,
+					(raw.gyro_dps[1] -bias_.bias_dps[1]) *kDegToRad,
+					(raw.gyro_dps[2] -bias_.bias_dps[2]) *kDegToRad,
 				};
 
-				integrated = filter_.Update(
-					raw.accel_g[0] * kGravity,
-					raw.accel_g[1] * kGravity,
-					raw.accel_g[2] * kGravity, gyro[0],
-					gyro[1], gyro[2], sample_ns);
+				integrated = filter_.Update(raw.accel_g[0] * kGravity,raw.accel_g[1] * kGravity,raw.accel_g[2] * kGravity, 
+					gyro[0],gyro[1], gyro[2], sample_ns);
+					
 				decoded_.roll_rad = filter_.Roll();
 				decoded_.pitch_rad = filter_.Pitch();
 				decoded_.yaw_rad = filter_.Yaw();
+				float quat[4]{};
+				filter_.Quaternion(quat);
+				decoded_.quat_w = quat[0];
+				decoded_.quat_x = quat[1];
+				decoded_.quat_y = quat[2];
+				decoded_.quat_z = quat[3];
 				decoded_.valid = true;
 				last_ns_ = now_ns;
 				have_ = true;

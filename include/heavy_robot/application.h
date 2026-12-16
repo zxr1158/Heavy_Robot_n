@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <fstream>
+#include <memory>
 
 #include "heavy_robot/can_capture.h"
 #include "heavy_robot/config.h"
@@ -19,6 +20,10 @@
 #include "heavy_robot/print_worker.h"
 #include "heavy_robot/shared_state.h"
 #include "heavy_robot/telemetry.h"
+
+namespace ipc {
+class Mailbox;
+}
 
 namespace hr {
 
@@ -35,6 +40,8 @@ public:
 private:
 	static void HandleSignal(int signal_number);
 	static void SnapshotCallback(void* context, MasterSnapshot& snapshot);
+	static void VisionTargetCallback(void* context, float pitch_rad,
+					 bool valid);
 
 	void SeedZeroCommands();
 	void ConsoleLoop();
@@ -65,6 +72,8 @@ private:
 	std::ostream& status_output_;
 	PrintWorker printer_;
 	TelemetryServer telemetry_;
+	/* Shared memory with the vision process; null when setup failed. */
+	std::unique_ptr<ipc::Mailbox> vision_mailbox_;
 
 	static std::atomic<bool>* stop_signal_target_;
 };

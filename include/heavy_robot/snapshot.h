@@ -15,6 +15,7 @@
 #include "heavy_robot/can_timing.h"
 #include "heavy_robot/gateway/gateway_link.h"
 #include "heavy_robot/model/robot_state.h"
+#include "heavy_robot/module/gantry.h"
 #include "heavy_robot/profile.h"
 #include "heavy_robot/process_data.h"
 
@@ -67,6 +68,7 @@ struct SlaveSnapshot {
 };
 
 struct MasterSnapshot {
+	GantryStatus gantry{};
 	std::uint32_t slave_count = 0U;
 	std::array<SlaveSnapshot, kMaxSlaves> slaves{};
 };

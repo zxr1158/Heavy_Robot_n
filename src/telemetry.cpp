@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <exception>
@@ -71,6 +72,29 @@ void AppendFmt(std::string& out, const char* format, ...)
 			sizeof(buffer) - 1U);
 		out.append(buffer, length);
 	}
+}
+
+void AppendGantry(std::string& out, const hr::GantryStatus& g)
+{
+	AppendFmt(out, ",{\"kind\":\"gantry\",\"state\":\"%s\",\"phase\":\"%s\",\"fault\":\"%s\","
+		  "\"configured\":%u,\"zeroed\":%u,\"owns_axes\":%u,\"output_allowed\":%u,"
+		  "\"sync_mm\":%.6g,\"fault_sync_mm\":%.6g,\"fault_pos_err_mm\":%.6g,"
+		  "\"fault_vel_mm_s\":%.6g,\"feedback_mask\":%u,\"result\":\"%s\"",
+		  GantryStateName(g.state), GantryPhaseName(g.phase), GantryFaultName(g.fault),
+		  unsigned(g.configured), unsigned(g.zeroed), unsigned(g.OwnsAxes()), unsigned(g.CanOutput()),
+		  FiniteOrZero(g.sync_error_mm), FiniteOrZero(g.fault_sync_error_mm),
+		  FiniteOrZero(g.fault_position_error_mm), FiniteOrZero(g.fault_velocity_mm_s),
+		  g.feedback_mask, g.request_result);
+	const auto append_axes = [&](const char* name, const auto& values) {
+		AppendFmt(out, ",\"%s\":[", name);
+		for (std::size_t i = 0; i < values.size(); ++i) {
+			AppendFmt(out, "%s%.6g", i ? "," : "", FiniteOrZero(values[i]));
+		}
+		out += "]";
+	};
+	append_axes("position_mm", g.position_mm);
+	append_axes("velocity_mm_s", g.velocity_mm_s);
+	out += "}";
 }
 
 int SendAll(int fd, const char* data, std::size_t length)
@@ -154,6 +178,57 @@ void SleepPeriod(unsigned int milliseconds)
 
 	while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
 	}
+}
+
+/* True when `query` contains key, either bare or with a value. */
+bool QueryHasKey(const char* query, const char* key)
+{
+	if (query == nullptr) {
+		return false;
+	}
+	const std::size_t length = std::strlen(key);
+
+	for (const char* token = query; token != nullptr;) {
+		if (std::strncmp(token, key, length) == 0 &&
+		    (token[length] == '\0' || token[length] == '=' ||
+		     token[length] == '&')) {
+			return true;
+		}
+		token = std::strchr(token, '&');
+		if (token != nullptr) {
+			++token;
+		}
+	}
+	return false;
+}
+
+bool QueryFloat(const char* query, const char* key, float& value)
+{
+	if (query == nullptr) {
+		return false;
+	}
+	const std::size_t length = std::strlen(key);
+
+	for (const char* token = query; token != nullptr;) {
+		if (std::strncmp(token, key, length) == 0 &&
+		    token[length] == '=') {
+			const char* text = token + length + 1U;
+			char* end = nullptr;
+			const float parsed = std::strtof(text, &end);
+			if (end == text ||
+			    (*end != '\0' && *end != '&') ||
+			    !std::isfinite(parsed)) {
+				return false;
+			}
+			value = parsed;
+			return true;
+		}
+		token = std::strchr(token, '&');
+		if (token != nullptr) {
+			++token;
+		}
+	}
+	return false;
 }
 
 } // namespace
@@ -342,14 +417,40 @@ void TelemetryServer::HandleClient(int fd)
 		SendText(fd, "400 Bad Request", "bad request\n");
 		return;
 	}
-	if (std::strcmp(method, "GET") != 0) {
-		SendText(fd, "405 Method Not Allowed",
-			 "only GET is supported\n");
-		return;
-	}
 	char* query = std::strchr(target, '?');
+	const char* params = nullptr;
 	if (query != nullptr) {
 		*query = '\0';
+		params = query + 1;
+	}
+
+	if (std::strcmp(method, "POST") == 0) {
+		if (std::strcmp(target, "/api/vision") == 0) {
+			if (config_.vision_target == nullptr) {
+				SendText(fd, "503 Service Unavailable",
+					 "vision target unavailable\n");
+			} else if (QueryHasKey(params, "clear")) {
+				config_.vision_target(config_.context, 0.0F, false);
+				SendText(fd, "200 OK", "cleared\n");
+			} else {
+				float radians = 0.0F;
+				if (!QueryFloat(params, "rad", radians)) {
+					SendText(fd, "400 Bad Request",
+						 "expected rad=<float> or clear=1\n");
+				} else {
+					config_.vision_target(config_.context, radians, true);
+					SendText(fd, "200 OK", "ok\n");
+				}
+			}
+		} else {
+			SendText(fd, "404 Not Found", "not found\n");
+		}
+		return;
+	}
+	if (std::strcmp(method, "GET") != 0) {
+		SendText(fd, "405 Method Not Allowed",
+			 "only GET and POST are supported\n");
+		return;
 	}
 
 	if (std::strcmp(target, "/") == 0 ||
@@ -428,6 +529,9 @@ std::string TelemetryServer::BuildJson(
 			state.link.max_jitter_us);
 		out += ",\"blocks\":[";
 		AppendBlocks(out, instance, state);
+		if (instance.kind == BoardKind::Robot) {
+			AppendGantry(out, snapshot.gantry);
+		}
 		out += "]";
 		/*
 		 * The gates behind the motor block. "cmd" tells what the master
@@ -519,11 +623,7 @@ void TelemetryServer::AppendBlocks(std::string& out,
 			"\"pos\":%.6g,\"vel\":%.6g,"
 			"\"cmd\":%.6g,\"tor\":%.6g,"
 			"\"total\":%.6g,"
-			"\"rx\":%u,\"valid\":%u,"
-			"\"can\":{\"n\":%llu,\"dt_us\":%llu,"
-			"\"avg_us\":%llu,\"step_us\":%llu,"
-			"\"min_us\":%llu,\"max_us\":%llu,"
-			"\"multi\":%llu,\"idle_max\":%llu}}",
+			"\"rx\":%u,\"valid\":%u",
 			i == 0U ? "" : ",", i, name,
 			current_slot ? "A" : "N*m",
 			FiniteOrZero(joint.pos_rad),
@@ -531,7 +631,27 @@ void TelemetryServer::AppendBlocks(std::string& out,
 			FiniteOrZero(joint.torque_nm),
 			FiniteOrZero(joint.pos_total_rad),
 			static_cast<unsigned int>(joint.sample_count),
-			joint.valid ? 1U : 0U,
+			joint.valid ? 1U : 0U);
+		const bool friction_slot =
+			instance.motor_roles != nullptr &&
+			i < instance.motor_role_count &&
+			instance.motor_roles[i] == MotorRole::FrictionWheel;
+		if (friction_slot) {
+			if (i < snapshot.output.filtered_vel_valid.size() &&
+			    snapshot.output.filtered_vel_valid.test(i) &&
+			    i < snapshot.output.filtered_vel_rad_s.size()) {
+				AppendFmt(out, ",\"filtered_vel\":%.6g",
+					  FiniteOrZero(snapshot.output.filtered_vel_rad_s[i]));
+			} else {
+				out += ",\"filtered_vel\":null";
+			}
+		}
+		AppendFmt(
+			out,
+			",\"can\":{\"n\":%llu,\"dt_us\":%llu,"
+			"\"avg_us\":%llu,\"step_us\":%llu,"
+			"\"min_us\":%llu,\"max_us\":%llu,"
+			"\"multi\":%llu,\"idle_max\":%llu}}",
 			static_cast<unsigned long long>(timing.updates),
 			static_cast<unsigned long long>(
 				timing.last_interval_ns / 1000ULL),

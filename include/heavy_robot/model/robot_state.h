@@ -102,6 +102,7 @@ struct RemoteState {
 	std::uint32_t left_switch = 0U;
 	/* DR16 right switch (sw[0], the firmware's stop switch). */
 	std::uint32_t stop_switch = 0U;
+	bool stairs_pressed = false;
 	bool stop = false; /* stop switch in its engaged position */
 	bool valid = false;
 };
@@ -110,6 +111,11 @@ struct ImuState {
 	float roll_rad = 0.0F;
 	float pitch_rad = 0.0F;
 	float yaw_rad = 0.0F;
+	/* Body-to-world quaternion (w, x, y, z). */
+	float quat_w = 1.0F;
+	float quat_x = 0.0F;
+	float quat_y = 0.0F;
+	float quat_z = 0.0F;
 	bool valid = false;
 };
 
@@ -134,8 +140,8 @@ struct RobotState {
 	float dt_s = 0.0F;
 	std::uint64_t time_ns = 0U;
 	bool control_on = true; /* master automatic control selected */
-	GantryRequest gantry_request = GantryRequest::None;
-	GantrySupport gantry_support{};
+	/* 下板拨盘实际在输出力矩，供上板摩擦轮前馈使用。 */
+	bool trigger_active = false;
 };
 
 /* Same fields as the slave's struct chassis_command: each axis is -1..1. */
@@ -176,6 +182,9 @@ struct MotorOutput {
 	bool enable = false;
 	bool block_manual = false; /* keep this board's output under automatic control */
 	std::bitset<kMaxJoints> inhibited{}; /* send neutral commands, including for drives without feedback */
+	/* 控制器内部经滤波后实际用于闭环的速度反馈，rad/s；仅部分角色填充。 */
+	std::array<float, kMaxJoints> filtered_vel_rad_s{};
+	std::bitset<kMaxJoints> filtered_vel_valid{};
 };
 
 /*
@@ -185,7 +194,6 @@ struct MotorOutput {
  */
 struct MotorCommand {
 	float torque_nm = 0.0F;
-	std::uint64_t issued_ns = 0U; /* CLOCK_MONOTONIC */
 };
 
 } // namespace hr

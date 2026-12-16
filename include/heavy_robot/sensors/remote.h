@@ -5,7 +5,7 @@
  *
  * The gateway forwards raw receiver bytes only, so the mapping that used to
  * live in the slave firmware (src/robot_task.c) is applied here: channel
- * order, signs, deadband, the spin switch and the stop switch.
+ * order, signs, deadband, the stairs switch and the stop switch.
  */
 
 #ifndef HEAVY_ROBOT_SENSORS_REMOTE_H_
@@ -20,15 +20,14 @@
 namespace hr::sensors {
 
 struct RemoteMapping {
-	/* Ch0 commands forward motion; ch1 commands lateral motion (positive left). */
-	float chassis_x_sign = 1.0F;
+	/* Ch0 is remote x (strafe); ch1 is remote y (forward/backward). */
+	float chassis_x_sign = -1.0F;
 	float chassis_y_sign = 1.0F;
 	float gimbal_yaw_sign = -1.0F;
 	float left_y_sign = 1.0F; /* left stick vertical, launcher pitch */
 	float span = 660.0F;
 	float deadband = 0.05F;
-	float spin_z = 0.6F;
-	std::uint8_t spin_switch = kDr16SwDown; /* s2, the left switch */
+	std::uint8_t stairs_switch = kDr16SwDown; /* s2, the left switch */
 	std::uint8_t stop_switch = kDr16SwDown; /* s1, the right switch */
 };
 

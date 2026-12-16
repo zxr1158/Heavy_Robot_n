@@ -1,5 +1,7 @@
 # Heavy_Robot
 
+本工程用于 AGV 运载小车。发射机构仅用于运送货物，通过向货物施力使其移动。拨盘用于筛选货物。
+
 基于 `Master/` 的 **C++17 重构版 IgH EtherCAT 主站**。核心的 PDO 收发、从站配置、
 控制台命令、状态打印和 CAN 间隔统计已经迁移；Web 遥测保留 `/api/state`、
 `/api/events` 接口和一个最小仪表盘。
@@ -146,7 +148,7 @@ Heavy_Robot/
 | `gateway/board_layout.h` | 电机 ↔ CAN 通道/控制 ID/反馈 ID 的接线表（改接线只改这一处） |
 | `gateway/slave_channel.*` | 把一块板组合成：握手 + 电机总线 + 传感器解码 |
 | `sensors/dr16.*` | 18 字节 DR16 原始帧 ↔ 通道/拨杆/鼠标/按键 |
-| `sensors/remote.*` | DR16 → `RemoteState`（死区、符号、小陀螺/急停拨杆，100 ms 超时） |
+| `sensors/remote.*` | DR16 → `RemoteState`（死区、符号、楼梯/急停拨杆，100 ms 超时） |
 | `sensors/imu.*` | 14 字节 IMU 采样 → 加速度 (g)、角速度 (dps)、温度 |
 | `estimation/attitude.*` | 四元数 ESKF，输出 ZYX roll/pitch/yaw |
 
@@ -235,56 +237,18 @@ tail -n 40 -F "$HOME/heavy_robot-status.log"
 
 ### 龙门架上下台阶
 
-龙门架参数在 [GantryConfig](include/heavy_robot/module/gantry.h) 中初始化。填入实测参数和各动作目标位后，将 `enabled` 设为 `true` 并重新构建。默认关闭动作，标定或角色表无效时可用 `gantry status` 查看原因。
+启动前将机构置于已知零姿态。主站收到四个升降轴的新鲜反馈，且四轴速度的绝对值连续 0.2 s 都在 8 mm/s 以内后，将当前位置记为零点。确认零点后龙门架会自动将四轴抬升至 `GantryConfig::zero_raise_mm`（默认 7 mm）并保持；若确认零点时遥控或运动许可尚未使能（例如 DR16 未连接、S1 处于停止档或自动控制关闭），零点会保留，等待许可恢复后自动开始抬升。速度阈值、稳定时间和各动作的绝对目标高度由 [GantryConfig](include/heavy_robot/module/gantry.h) 设置，四个升降轴各使用独立的 `speed_gains` 速度环。
 
-`RobotControl` 启动时扫描下板角色表。前组匹配两路 `LiftFront`（当前是槽位 14、15 的 C620），后组匹配两路 `LiftRear`（当前是槽位 4、5 的 CubeMars）。每组按槽位在角色表中的顺序对应左、右，实车调试前需确认接线与此顺序一致。前组输出单位为 A，后组为 N·m，受 `-A` 和 `-t` 上限约束。
+在自动控制和遥控使能状态下，将 DR16 左拨杆 S2 从其他档拨入下档触发一次。第一次上楼，完成后再次触发下楼。保持下档或在流程中重复拨动都不会排队。上电或遥控恢复时若已经处于下档，需先离开下档再触发。
 
-- `direction` 为 `+1` 或 `-1`，把反馈及出力方向换算到机构坐标。 `reduction` 为反馈轴每转动多少圈，机构输出轴转一圈。若驱动器反馈已经是减速器输出轴角度，标定时从该轴起算。 `mm_per_turn` 是机构输出轴每转的行程，代码按线性传动换算。两组用同一正方向，且左右两侧在已知零姿态对齐。
-- 外环增益将毫米误差转换为 mm/s，速度单位为 mm/s，加速度为 mm/s²。速度 PI 使用反馈轴 rad/s，输出单位随电机类型。 `support_bias` 为机构正方向的承载前馈，可填 0。减速阈值应小于停机阈值，停机阈值应给制动期间可能继续增加的偏斜留余量。
-- `targets_mm` 按源码注释填写每个动作的前、后组目标位。双电机动作保持另一组的位置目标，表中该组的 `0` 为占位。每次只执行请求的动作，位置、速度和同步误差都在容差内且维持指定时间后进入 `holding`。 `retreat` 是现场验证过的回撤目标，由 `gantry retreat` 显式请求。
+| 流程 | 动作顺序 | 底盘四轮 |
+| --- | --- | --- |
+| 上楼 | RaiseAll → RaiseFront → RaiseRear | RaiseAll 运动期间四轮为 0 A，从 RaiseAll 进入 Holding 当周期起 C-2 输出 +2 A、C-3 输出 -2 A，进入 RaiseRear 当周期归零 |
+| 下楼 | LowerRear → LowerFront → LowerAll | 升降按流程运动，底盘四轮全程跟随 DR16 遥控，操作手可随时驾驶 |
 
-命令从现有控制台标准输入读取。启动时可以用 Bash FIFO 给同一个进程发送命令。
+每步在规划轨迹结束、前组两轴均进入各自的位置容差（后组动作时检查前组保持目标）时立即转入 Holding。前两步完成后各保持 3 s。最后一步完成后升降轴继续保持目标位置。上楼电流可修改 [RobotControlConfig](include/heavy_robot/control/robot_control.h) 中的 `stair_rear_current_a`。各目标为相对启动零位的绝对位置。RaiseAll 将前后组伸到 203 mm，随后 RaiseFront 将前组收回 0 mm，RaiseRear 再将后组收回 0 mm。下楼三个阶段的升降轴仍由流程控制，但底盘四轮、云台和拨弹槽位交回遥控，操作手一边下台阶一边用摇杆控制底盘。
 
-```bash
-gantry_dir=$(mktemp -d)
-mkfifo "$gantry_dir/commands"
-exec 3<>"$gantry_dir/commands"
-sudo -v
-sudo ./build/heavy_robot <&3 &
-# 等待 All slaves operational。
-printf '%s\n' 'gantry status' >&3
-# 在已知零姿态并确认卸载后，先提交卸载许可，再记录零点。
-printf '%s\n' 'gantry support 128' >&3
-printf '%s\n' 'gantry zero' >&3
-# 确认 state=idle 且 zeroed=1 后，按实际需要发一个动作命令。
-printf '%s\n' 'gantry raise_all' >&3
-```
-
-| 命令 | 动作 |
-| --- | --- |
-| `gantry raise_all` | 四轮同步升 |
-| `gantry lower_all` | 四轮同步降 |
-| `gantry raise_front` | 前两轮同步升（回收） |
-| `gantry lower_front` | 前两轮同步降（下放） |
-| `gantry raise_rear` | 后两轮同步升（回收） |
-| `gantry lower_rear` | 后两轮同步降（下放） |
-
-操作员确认现场支撑后逐条发送命令。六条升降命令本身代表人工许可，从 `Idle` 接管时仍要求四轴停稳。上台阶可依次发送 `raise_all`、`raise_front`、`raise_rear`，下台阶可依次发送 `lower_rear`、`lower_front`、`lower_all`。每次动作完成后，先从 `gantry status` 确认 `state=holding`、`fault=-`，再判断现场支撑是否允许发送下一条。正在运动时发送新的升降命令会被拒绝。
-
-DR16 的整车允许运动条件继续参与判断。龙门架在 Moving 和 Stopping 期间暂停下板其他电机的自动控制。进入 Holding 后，底盘等模块按各自的使能条件恢复，四个升降轴仍由龙门架管理。上板按自己的条件独立输出。 `gantry stop` 请求受控停止并保持，`gantry retreat` 请求受控回撤。独立支撑确认卸载且机构静止后，用 `gantry release` 交还控制，再使用 `ctl off` 或 `q`。
-
-上位机当前没有车轮承载输入。`gantry support <十进制掩码>` 用于标零、释放和回撤。在 `support_ms` 内未收到新值即失效，回撤过程中需保持许可有效。
-
-| 掩码位 | 允许的动作或已确认条件 |
-| --- | --- |
-| 64 | 回撤路径可用，回撤途中能保持支撑 |
-| 128 | 车重由独立支撑承载，龙门架可记录零点、释放或从空闲状态接管回撤 |
-
-DR16 拨到停机位或遥控数据失效时，上位机在检测到的当周期将龙门架电流、力矩命令清零，包括保持补偿。失能也屏蔽龙门架手动命令。此前已接管的升降轴进入 `disarmed`；重新使能后，需停稳并重新发动作命令。手动模式下也需要重新发送电机命令。撤掉保持力矩时，承重机构需要独立支撑或机械制动。
-
-运动中出现同步误差超限、越限或动作超时，且遥控仍使能时，执行受控停止并保持。回撤许可失效也会中断回撤。EtherCAT、驱动反馈或供电失效时，软件保持无法保证承载。实车带载前需要验证独立制动、自锁或其他防坠承载手段。反馈失效后，恢复通信也需要在独立支撑下解除故障并重新标定，状态机才允许再次启动。
-
-`gantry status` 显示 `idle`、`moving`、`stopping`、`holding` 或 `disarmed`。配置、零点和故障分别由 `configured`、`zeroed`、`fault` 字段表示。反馈失效时，`holding` 表示仍保留控制权，同时 `output_allowed=0` 表示上位机已停止给龙门架发闭环指令。
+控制台仅保留 `gantry status` 查看配置、零点、阶段、故障和各轴反馈。遥控失能会中止楼梯流程并切断升降输出。反馈丢失导致零点失效时，应在已知零姿态重启后重新标零。
 
 ### 遥测页面
 

@@ -29,8 +29,6 @@ struct SharedState {
 	std::array<std::array<MotorCommand, wire::kMaxMotorSlots>, kMaxSlaves>
 		manual{};
 	std::array<SlaveSnapshot, kMaxSlaves> snapshots{};
-	GantryRequest gantry_request = GantryRequest::None;
-	GantrySupport gantry_support{};
 	GantryStatus gantry_status{};
 };
 
