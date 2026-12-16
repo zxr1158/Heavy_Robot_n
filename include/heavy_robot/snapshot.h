@@ -49,6 +49,10 @@ struct ControlDebug {
 	std::array<float, kChassisWheelCount> wheel_rpm{};
 	std::array<float, kChassisWheelCount> current_a{};
 	float gimbal_torque_nm = 0.0F;
+	/* Axis target and vision state; yaw on Robot, pitch on Launcher. */
+	bool vision_active = false;
+	float target_rad = 0.0F;
+	float vision_target_rad = 0.0F;
 };
 
 struct SlaveSnapshot {

@@ -198,6 +198,18 @@ bool ImuDecoder::Update(const wire::ImuSample& sample,
 				decoded_.roll_rad = filter_.Roll();
 				decoded_.pitch_rad = filter_.Pitch();
 				decoded_.yaw_rad = filter_.Yaw();
+				/*
+				 * ZYX Euler yaw rate from the body gyro:
+				 *   yaw_dot = (sin(roll) * wy + cos(roll) * wz) / cos(pitch)
+				 * Clamp cos(pitch) so a near-vertical attitude cannot
+				 * amplify noise into the rate loop.
+				 */
+				const float cos_pitch =
+					std::max(std::cos(decoded_.pitch_rad), 0.2F);
+				decoded_.yaw_rate_rad_s =
+					(std::sin(decoded_.roll_rad) * gyro[1] +
+					 std::cos(decoded_.roll_rad) * gyro[2]) /
+					cos_pitch;
 				float quat[4]{};
 				filter_.Quaternion(quat);
 				decoded_.quat_w = quat[0];

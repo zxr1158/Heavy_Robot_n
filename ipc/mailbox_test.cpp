@@ -36,20 +36,12 @@ int main() try {
     check(!owner.ReadCommand(initial, sequence), "unexpected initial command");
 
     RobotToVision state{};
-    state.timestamp_ns = 123456789LL;
-    state.yaw.pos_rad = 0.25F;
-    state.yaw.pos_total_rad = 1.5F;
-    state.yaw.vel_rad_s = -0.5F;
-    state.yaw.torque_nm = 0.75F;
-    state.yaw.valid = 1U;
-    state.pitch.pos_total_rad = -0.2F;
-    state.pitch.vel_rad_s = 0.1F;
-    state.pitch.valid = 1U;
-    state.imu_quat.w = 0.9F;
-    state.imu_quat.x = 0.1F;
-    state.imu_quat.y = 0.2F;
-    state.imu_quat.z = 0.3F;
-    state.imu_quat.valid = 1U;
+    state.q[0] = 0.9F;
+    state.q[1] = 0.1F;
+    state.q[2] = 0.2F;
+    state.q[3] = 0.3F;
+    state.yaw_vel = -0.5F;
+    state.pitch_vel = 0.1F;
     owner.PublishState(state);
 
     const auto pid = fork();
@@ -60,23 +52,23 @@ int main() try {
         RobotToVision got{};
         std::uint32_t seq = 0U;
         check(peer.ReadState(got, seq), "peer missing robot state");
-        check(got.yaw.valid == 1U && got.yaw.pos_rad == 0.25F &&
-                  got.yaw.pos_total_rad == 1.5F &&
-                  got.yaw.vel_rad_s == -0.5F && got.yaw.torque_nm == 0.75F,
-              "yaw state mismatch");
-        check(got.pitch.valid == 1U && got.pitch.pos_total_rad == -0.2F,
-              "pitch state mismatch");
-        check(got.imu_quat.valid == 1U && got.imu_quat.w == 0.9F &&
-                  got.imu_quat.x == 0.1F && got.imu_quat.y == 0.2F &&
-                  got.imu_quat.z == 0.3F,
+        check(got.q[0] == 0.9F && got.q[1] == 0.1F &&
+                  got.q[2] == 0.2F && got.q[3] == 0.3F,
               "quaternion mismatch");
+        check(got.yaw_vel == -0.5F && got.pitch_vel == 0.1F,
+              "gimbal velocity mismatch");
+        check(got.bullet_speed == 0.0F && got.bullet_count == 0U &&
+                  got.enemy_color == 0U,
+              "reserved fields changed");
 
         VisionCommand command{};
-        command.timestamp_ns = 42;
-        command.yaw_rad = -0.4F;
-        command.pitch_rad = 0.15F;
-        command.yaw_valid = 1U;
-        command.pitch_valid = 1U;
+        command.mode = 2U;
+        command.yaw = -0.4F;
+        command.yaw_vel = 0.5F;
+        command.yaw_acc = 0.25F;
+        command.pitch = 0.15F;
+        command.pitch_vel = -0.1F;
+        command.pitch_acc = -0.05F;
         peer.PublishCommand(command);
       } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
@@ -90,12 +82,14 @@ int main() try {
           "peer failed");
     VisionCommand command{};
     check(owner.ReadCommand(command, sequence), "missing vision command");
-    check(command.yaw_valid == 1U && command.yaw_rad == -0.4F &&
-              command.pitch_valid == 1U && command.pitch_rad == 0.15F,
+    check(command.mode == 2U && command.yaw == -0.4F &&
+              command.yaw_vel == 0.5F && command.yaw_acc == 0.25F &&
+              command.pitch == 0.15F && command.pitch_vel == -0.1F &&
+              command.pitch_acc == -0.05F,
           "command mismatch");
     const std::uint32_t first_sequence = sequence;
-    state.yaw.pos_rad = 0.0F;
-    state.pitch.pos_rad = 0.0F;
+    state.yaw_vel = 0.0F;
+    state.pitch_vel = 0.0F;
     owner.PublishState(state);
     RobotToVision again{};
     std::uint32_t state_sequence = 0U;
@@ -110,9 +104,8 @@ int main() try {
       for (std::uint32_t i = 1U; i <= 200000U; ++i) {
         RobotToVision sample{};
         const float value = static_cast<float>(i);
-        sample.timestamp_ns = static_cast<std::int64_t>(i);
-        sample.yaw.pos_rad = value;
-        sample.pitch.pos_rad = -value;
+        sample.yaw_vel = value;
+        sample.pitch_vel = -value;
         owner.PublishState(sample);
       }
       stop.store(true, std::memory_order_release);
@@ -121,7 +114,7 @@ int main() try {
       RobotToVision sample{};
       std::uint32_t seq = 0U;
       if (owner.ReadState(sample, seq)) {
-        if (sample.yaw.pos_rad != -sample.pitch.pos_rad) {
+        if (sample.yaw_vel != -sample.pitch_vel) {
           torn.store(true, std::memory_order_relaxed);
         }
       }
@@ -131,7 +124,7 @@ int main() try {
     std::uint32_t final_seq = 0U;
     RobotToVision final_state{};
     check(owner.ReadState(final_state, final_seq), "final state missing");
-    check(final_state.yaw.pos_rad == 200000.0F, "final state wrong");
+    check(final_state.yaw_vel == 200000.0F, "final state wrong");
   }
 
   /* Owner destruction removes the name. */

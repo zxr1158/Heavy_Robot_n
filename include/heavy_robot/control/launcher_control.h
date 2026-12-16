@@ -32,16 +32,19 @@ public:
 	void Step(const RobotState& state, MotorOutput& out) override;
 
 	/*
-	 * Vision interface. `pitch_rad` is a mechanism angle in the same frame as
-	 * pitch.min_rad / pitch.max_rad; it is clamped to that range. Call it
-	 * every frame while tracking, from any thread. Call with valid=false (or
-	 * stop refreshing) to hand the pitch back to the left stick. Non-finite
+	 * Absolute vision interface. `pitch_rad` is the mechanism-angle target,
+	 * clamped to pitch.min_rad / pitch.max_rad. Call it whenever a new vision
+	 * sample arrives, from any thread. Call with valid=false (or stop
+	 * refreshing) to hand the pitch back to the left stick. Non-finite
 	 * targets are ignored as if valid were false.
 	 */
 	void SetVisionTarget(float pitch_rad, bool valid = true);
 	void ClearVisionTarget();
 
 	bool Armed() const override { return pitch_.Armed(); }
+	float PitchTargetRad() const { return pitch_.TargetRad(); }
+	bool PitchVisionActive() const { return pitch_.VisionActive(); }
+	float PitchVisionTargetRad() const { return pitch_.LastVisionTargetRad(); }
 
 private:
 	std::size_t role_count_ = 0U;

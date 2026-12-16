@@ -50,21 +50,47 @@ void Pitch::Stop()
 	rate_pid_.Reset();
 	target_rad_ = 0.0F;
 	armed_ = false;
-	vision_seq_seen_ = 0U;
+	/* Drop samples queued while stopped; only new samples may act. */
+	vision_seq_seen_ = vision_seq_.load(std::memory_order_acquire);
+	vision_target_rad_.store(0.0F, std::memory_order_relaxed);
 	vision_age_s_ = 0.0F;
+	vision_active_ = false;
+	vision_was_active_ = false;
+	vision_last_target_rad_ = 0.0F;
 }
 
-void Pitch::SetVisionTarget(float pitch_rad, bool valid)
+void Pitch::SetVisionTarget(float pitch_target_rad, bool valid)
 {
-	if (!std::isfinite(pitch_rad)) 
+	if (!std::isfinite(pitch_target_rad) || !valid)
 	{
-		valid = false;
-		pitch_rad = 0.0F;
+		vision_target_rad_.store(0.0F, std::memory_order_relaxed);
+		vision_valid_.store(false, std::memory_order_relaxed);
+		vision_seq_.fetch_add(1U, std::memory_order_release);
+		return;
 	}
-	/* Publish the new sample before updating the freshness counter. */
-	vision_target_rad_.store(pitch_rad, std::memory_order_relaxed);
-	vision_valid_.store(valid, std::memory_order_relaxed);
+	/* Publish the new target before updating the freshness counter. */
+	vision_target_rad_.store(pitch_target_rad, std::memory_order_relaxed);
+	vision_valid_.store(true, std::memory_order_relaxed);
 	vision_seq_.fetch_add(1U, std::memory_order_release);
+}
+
+bool Pitch::VisionActive(float dt_s, bool& new_sample, float& target_rad)
+{
+	const std::uint32_t seq = vision_seq_.load(std::memory_order_acquire);
+
+	new_sample = false;
+	target_rad = 0.0F;
+	if (seq != vision_seq_seen_) {
+		vision_seq_seen_ = seq;
+		vision_age_s_ = 0.0F;
+		new_sample = true;
+		target_rad = vision_target_rad_.load(std::memory_order_relaxed);
+	} else {
+		vision_age_s_ += dt_s;
+	}
+	return config_.vision_timeout_s > 0.0F &&
+	       vision_valid_.load(std::memory_order_relaxed) &&
+	       vision_age_s_ <= config_.vision_timeout_s;
 }
 
 float Pitch::ClampAngle(float mech_rad) const
@@ -93,33 +119,34 @@ bool Pitch:: Update(float stick, const JointState& motor, float dt_s,float& torq
 		armed_ = true;
 	}
 
-	/* ---视觉端数据抓取--- */
-	const std::uint32_t seq = vision_seq_.load(std::memory_order_acquire);
-
-	if (seq != vision_seq_seen_) 
-	{
-		vision_seq_seen_ = seq;
-		vision_age_s_ = 0.0F;
-	} else 
-	{
-		vision_age_s_ += dt_s;
+	/* ---视觉端目标抓取--- */
+	bool new_sample = false;
+	float vision_target = 0.0F;
+	const bool vision_active =
+		VisionActive(dt_s, new_sample, vision_target);
+	if (new_sample) {
+		vision_last_target_rad_ = vision_target;
+	}
+	if (!vision_active && vision_was_active_) {
+		/* Hand the stick a clean start from the current arm angle. */
+		target_rad_ = ClampAngle(mech_rad);
 	}
 
-	const bool vision_active =
-		config_.vision_timeout_s > 0.0F &&
-		vision_valid_.load(std::memory_order_relaxed) &&
-		vision_age_s_ <= config_.vision_timeout_s;
-
 	float target;
-	if (vision_active) 
+	if (vision_active)
 	{
-		target = ClampAngle(vision_target_rad_.load(std::memory_order_relaxed));
-	} 
-	else 
+		if (new_sample) {
+			target_rad_ = ClampAngle(vision_target);
+		}
+		target = target_rad_;
+	}
+	else
 	{
 		const float delta = config_.stick_sign * stick *config_.stick_rate_rad_s * dt_s;
 		target = ClampAngle(target_rad_ + delta);
 	}
+	vision_was_active_ = vision_active;
+	vision_active_ = vision_active;
 
 	if (!std::isfinite(target))
 	{

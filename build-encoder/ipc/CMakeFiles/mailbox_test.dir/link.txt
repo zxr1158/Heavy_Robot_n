@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/mailbox_test.dir/mailbox_test.cpp.o -o mailbox_test  libposix_mailbox.a -lrt 

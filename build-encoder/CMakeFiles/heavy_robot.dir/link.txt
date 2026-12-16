@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/heavy_robot.dir/app/main.cpp.o -o heavy_robot  -Wl,-rpath,/usr/local/lib libheavy_robot_core.a ipc/libposix_mailbox.a -lrt /usr/local/lib/libethercat.so -lm 

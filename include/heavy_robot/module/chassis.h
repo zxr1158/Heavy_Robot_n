@@ -17,11 +17,17 @@ struct ChassisConfig {
     /*--车体最大移动速度--*/
 	float max_vx_m_s = 0.5F;
 	float max_vy_m_s = 0.5F;
-	float max_wz_rad_s = 1.0F;
+	/*
+	 * In-place mecanum rotation scrubs the rollers, so a heavy chassis
+	 * breaks traction long before the drive's speed limit. Keep the yaw
+	 * rate and its ramp low enough that the wheels grip: 0.4 rad/s is about
+	 * 0.16 m/s at the wheel (arm = half_length + half_width).
+	 */
+	float max_wz_rad_s = 0.4F;
 	/*--加速度--*/
-	float accel_m_s2 = 1.0F;
+	float accel_m_s2 = 0.5F;
 	/*--角加速度--*/
-	float angular_accel_rad_s2 = 2.0F;
+	float angular_accel_rad_s2 = 0.3F;
 
 	float yaw_zero_rad = -0.645F;
 	/*

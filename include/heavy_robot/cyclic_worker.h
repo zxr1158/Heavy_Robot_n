@@ -23,6 +23,7 @@ class EcatMaster;
 class SharedState;
 class CaptureManager;
 class LauncherControl;
+class RobotControl;
 
 /*
  * The realtime thread: exchanges PDOs, samples CAN counters, runs the control
@@ -52,18 +53,20 @@ public:
 	bool ControlEnabled() const;
 
 	/*
-	 * The launcher board's controller, or nullptr when no Launcher board is
-	 * configured. Valid after Start(). This is the hand-off for a vision
-	 * thread: LauncherControl::SetVisionTarget() is safe to call from a
-	 * non-realtime thread while this one runs the control loop.
+	 * The launcher/robot board's controller, or nullptr when that board is
+	 * not configured. Valid after Start(). This is the hand-off for a vision
+	 * or debug thread: SetVisionTarget() is safe to call from a non-realtime
+	 * thread while this one runs the control loop.
 	 */
 	LauncherControl* Launcher() const;
+	RobotControl* Robot() const;
 
 	/*
 	 * Optional vision shared memory (owned by Application, must outlive the
 	 * cyclic thread). Call before Start(). The loop publishes yaw/pitch motor
-	 * state and the IMU quaternion every cycle and feeds received targets to
-	 * the controllers; lock-free, so it is safe in the realtime loop.
+	 * state and the IMU quaternion every cycle and feeds received incremental
+	 * corrections to the controllers; lock-free, so it is safe in the realtime
+	 * loop.
 	 */
 	void SetVisionMailbox(ipc::Mailbox* mailbox);
 

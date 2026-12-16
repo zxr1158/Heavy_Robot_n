@@ -99,6 +99,19 @@ LauncherControl* CyclicWorker::Launcher() const
 	return nullptr;
 }
 
+RobotControl* CyclicWorker::Robot() const
+{
+	for (std::size_t s = 0U;
+	     s < master_.slave_count() && s < controls_.size(); ++s) {
+		if (master_.instance(s).kind == BoardKind::Robot &&
+		    controls_[s] != nullptr) {
+			/* Start() built this slot as RobotControl for that kind. */
+			return static_cast<RobotControl*>(controls_[s].get());
+		}
+	}
+	return nullptr;
+}
+
 void CyclicWorker::SetVisionMailbox(ipc::Mailbox* mailbox)
 {
 	vision_ = mailbox;
@@ -377,9 +390,10 @@ void CyclicWorker::Run()
 		}
 
 		/*
-		 * Feed a new vision target to the controllers before they step. The
-		 * sequence only changes when the peer publishes, so a stalled vision
-		 * process lets the modules' own timeout hand control back to the stick.
+		 * Feed a new vision sample to the controllers before they step. Each
+		 * published sample carries absolute yaw/pitch targets and the mode
+		 * for the feed wheel. A stalled vision process lets the modules' own
+		 * timeout hand control back to the stick.
 		 */
 		if (vision_ != nullptr) {
 			ipc::protocol::VisionCommand command{};
@@ -387,16 +401,19 @@ void CyclicWorker::Run()
 			if (vision_->ReadCommand(command, sequence) &&
 			    sequence != vision_sequence) {
 				vision_sequence = sequence;
+				const bool gimbal_control = command.mode != 0U;
 				for (std::size_t s = 0U;s < master_.slave_count() && s < kMaxSlaves; ++s) {
 					if (controls_[s] == nullptr) {continue;}
 					if (master_.instance(s).kind == BoardKind::Launcher) {
 						static_cast<LauncherControl*>(controls_[s].get())
-							->SetVisionTarget(command.pitch_rad,
-									  command.pitch_valid != 0U);
+							->SetVisionTarget(command.pitch,
+									  gimbal_control);
 					} else {
-						static_cast<RobotControl*>(controls_[s].get())
-							->SetVisionYawTarget(command.yaw_rad,
-									     command.yaw_valid != 0U);
+						auto* robot =
+							static_cast<RobotControl*>(controls_[s].get());
+						robot->SetVisionYawTarget(command.yaw,
+									  gimbal_control);
+						robot->SetVisionMode(command.mode);
 					}
 				}
 			}
@@ -419,36 +436,31 @@ void CyclicWorker::Run()
 				static_cast<RobotControl*>(controls_[drive_board].get())->TriggerActive();
 		}
 
-		/* Publish motor state and IMU attitude for the vision process. */
+		/* Publish IMU attitude and gimbal velocities for the vision process. */
 		if (vision_ != nullptr) {
 			ipc::protocol::RobotToVision out{};
-			out.timestamp_ns = static_cast<std::int64_t>(now_ns);
-			const auto copy_motor =
-				[&](ipc::protocol::MotorState& dst, std::size_t board,
-				    std::size_t slot) {
+			const auto joint_vel =
+				[&](std::size_t board, std::size_t slot) -> float {
 					if (board >= master_.slave_count() ||
 					    slot >= kMaxJoints) {
-						return;
+						return 0.0F;
 					}
 					const RobotState& state = robot_states[board];
-					if (slot >= state.joint_count) {return;}
+					if (slot >= state.joint_count) {return 0.0F;}
 					const JointState& joint = state.joints[slot];
-					dst.pos_rad = joint.pos_rad;
-					dst.pos_total_rad = joint.pos_total_rad;
-					dst.vel_rad_s = joint.vel_rad_s;
-					dst.torque_nm = joint.torque_nm;
-					dst.valid = joint.valid ? 1U : 0U;
+					return joint.valid ? joint.vel_rad_s : 0.0F;
 				};
-			copy_motor(out.yaw, yaw_board, yaw_slot);
-			copy_motor(out.pitch, pitch_board, pitch_slot);
+			out.yaw_vel = joint_vel(yaw_board, yaw_slot);
+			out.pitch_vel = joint_vel(pitch_board, pitch_slot);
 			if (drive_board < master_.slave_count()) {
 				const ImuState& imu = robot_states[drive_board].imu;
-				out.imu_quat.w = imu.quat_w;
-				out.imu_quat.x = imu.quat_x;
-				out.imu_quat.y = imu.quat_y;
-				out.imu_quat.z = imu.quat_z;
-				out.imu_quat.valid = imu.valid ? 1U : 0U;
+				out.q[0] = imu.quat_w;
+				out.q[1] = imu.quat_x;
+				out.q[2] = imu.quat_y;
+				out.q[3] = imu.quat_z;
 			}
+			/* bullet_speed / bullet_count / enemy_color stay 0 until a
+			 * data source is wired up. */
 			vision_->PublishState(out);
 		}
 
@@ -535,6 +547,10 @@ void CyclicWorker::Run()
 				const BoardControl* control = controls_[s].get();
 				const auto* robot = s == drive_board ?
 					static_cast<const RobotControl*>(control) : nullptr;
+				const auto* launcher =
+					master_.instance(s).kind == BoardKind::Launcher
+						? static_cast<const LauncherControl*>(control)
+						: nullptr;
 				if (robot != nullptr) {
 					shared_.gantry_status = robot->GetGantryStatus();
 				}
@@ -556,9 +572,21 @@ void CyclicWorker::Run()
 				debug.robot_enabled = state.robot_enabled;
 				debug.remote_valid = state.remote.valid;
 				debug.left_switch = state.remote.left_switch;
-				debug.gimbal_torque_nm =
-					robot != nullptr ? robot->GimbalTorque()
-							 : 0.0F;
+				if (robot != nullptr) {
+					debug.gimbal_torque_nm = robot->GimbalTorque();
+					debug.target_rad = robot->GimbalTargetRad();
+					debug.vision_active =
+						robot->GimbalVisionActive();
+					debug.vision_target_rad =
+						robot->GimbalVisionTargetRad();
+				} else if (launcher != nullptr) {
+					debug.target_rad =
+						launcher->PitchTargetRad();
+					debug.vision_active =
+						launcher->PitchVisionActive();
+					debug.vision_target_rad =
+						launcher->PitchVisionTargetRad();
+				}
 				for (std::size_t i = 0U;
 				     i < kChassisWheelCount; ++i) {
 					const std::size_t slot =

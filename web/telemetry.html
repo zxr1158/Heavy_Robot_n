@@ -280,18 +280,20 @@ main { max-width: 1480px; margin: 0 auto; padding: 18px 22px 40px; }
 <main>
   <section class="card scope" aria-labelledby="vision-title">
     <div class="scope-heading">
-      <h2 id="vision-title">Pitch 视觉目标测试</h2>
+      <h2 id="vision-title">视觉目标调试（Yaw / Pitch）</h2>
       <div class="scope-actions">
         <span class="scope-state" id="vision-state" role="status">未发送</span>
       </div>
     </div>
     <div class="scope-tools">
-      <label>目标角度 <input id="vision-deg" type="number" step="0.1" value="0"> °</label>
-      <button id="vision-send" type="button">持续发送</button>
+      <label>Yaw 目标 <input id="vision-yaw-deg" type="number" step="0.1" value="0"> °</label>
+      <label>Pitch 目标 <input id="vision-pitch-deg" type="number" step="0.1" value="0"> °</label>
+      <button id="vision-send" type="button">发送一次</button>
+      <button id="vision-repeat" type="button">持续发送</button>
       <button id="vision-stop" type="button">停止 / 交还摇杆</button>
       <span class="scope-error" id="vision-error" role="status"></span>
     </div>
-    <div class="hint">模拟视觉线程每 50 ms 刷新目标；停止刷新约 0.2 s 后 pitch 自动交还摇杆。目标会被机构限位裁剪（约 -22.9° ~ +14.9°）。需要遥控使能、pitch 已解锁（摇杆先回中）。</div>
+    <div class="hint">模拟绝对目标视觉输入：每次发送把 yaw / pitch 目标角直接下发，覆盖上一次目标；“持续发送”每 50 ms 刷新一次目标以保持接管。停止刷新后超时自动交还摇杆（默认 1 s）。也可直接 POST /api/vision?yaw=&lt;rad&gt;&amp;pitch=&lt;rad&gt; 或 clear=1。</div>
   </section>
   <section class="card scope" id="trends" aria-labelledby="scope-title">
     <div class="scope-heading">
@@ -429,7 +431,7 @@ function ensureCard(index, slave) {
   return card;
 }
 
-function buildAux(card, index, blocks) {
+function buildAux(card, index, blocks, control) {
   const hasRemote = !!(blocks.gimbal || blocks.chassis || blocks.remote_stick || blocks.remote_switch);
   const hasImu = !!blocks.imu;
   let html = "";
@@ -480,7 +482,17 @@ function buildAux(card, index, blocks) {
       '<div class="stat"><span class="k">Roll</span><span class="v"><b data-f="roll">—</b><i>&deg;</i></span></div>' +
       '<div class="stat"><span class="k">Pitch</span><span class="v"><b data-f="pitch">—</b><i>&deg;</i></span></div>' +
       '<div class="stat"><span class="k">Yaw</span><span class="v"><b data-f="yaw">—</b><i>&deg;</i></span></div>' +
+      '<div class="stat"><span class="k">Yaw rate</span><span class="v"><b data-f="yaw-rate">—</b><i>&deg;/s</i></span></div>' +
       "</div></div></div>";
+  }
+  if (control && control.target_rad !== undefined) {
+    html += '<div class="panel"><div class="sect-head"><h3>目标跟踪</h3>' +
+      '<span class="hint" data-f="vision-state">—</span></div><div class="aux-grid">' +
+      '<div class="stat"><span class="k">控制目标</span>' +
+      '<span class="v"><b data-f="target-rad">—</b><i>rad</i></span></div>' +
+      '<div class="stat"><span class="k">最近视觉目标</span>' +
+      '<span class="v"><b data-f="vision-target">—</b><i>rad</i></span></div>' +
+      "</div></div>";
   }
   card.auxEl.innerHTML = html;
   card.auxEl.hidden = !html;
@@ -599,7 +611,7 @@ function renderSlave(index, slave, cycleUs) {
   setField(card.el, "motor-hint", "slots 0–" + Math.max(0, slave.motor_count - 1));
   renderMotors(card, blocks.motors);
 
-  if (!card.auxBuilt) buildAux(card, index, blocks);
+  if (!card.auxBuilt) buildAux(card, index, blocks, ctl);
   if (blocks.gantry) {
     const g = blocks.gantry;
     let info = statHtml("零点", g.zeroed ? "已确认" : "未确认") +
@@ -652,6 +664,9 @@ function renderSlave(index, slave, cycleUs) {
     setField(card.auxEl, "roll", fmt(rollDeg, 2));
     setField(card.auxEl, "pitch", fmt(pitchDeg, 2));
     setField(card.auxEl, "yaw", fmt(yawDeg, 2));
+    const yawRate = blocks.imu.yaw_rate !== undefined
+      ? Number(blocks.imu.yaw_rate) || 0 : 0;
+    setField(card.auxEl, "yaw-rate", fmt(yawRate * 180 / Math.PI, 1));
     const horizon = card.auxEl.querySelector('[data-f="horizon"]');
     if (horizon) {
       horizon.setAttribute("transform",
@@ -662,6 +677,15 @@ function renderSlave(index, slave, cycleUs) {
       const ok = header.imu_valid === 1;
       imuState.textContent = ok ? "valid" : "invalid";
       imuState.className = "hint " + (ok ? "good-text" : "warn-text");
+    }
+  }
+  if (ctl && ctl.target_rad !== undefined) {
+    setField(card.auxEl, "target-rad", fmt(ctl.target_rad, 3));
+    setField(card.auxEl, "vision-target", fmt(ctl.vision_target_rad, 4));
+    const state = card.auxEl.querySelector('[data-f="vision-state"]');
+    if (state) {
+      state.textContent = ctl.vision_active ? "vision active" : "stick";
+      state.className = "hint " + (ctl.vision_active ? "good-text" : "");
     }
   }
 }
@@ -709,11 +733,13 @@ const BLOCK_FIELDS = {
   gimbal: { yaw: ["偏航"] },
   imu: {
     roll: ["横滚", "rad"], pitch: ["俯仰", "rad"], yaw: ["偏航", "rad"],
-    roll_deg: ["横滚", "°"], pitch_deg: ["俯仰", "°"], yaw_deg: ["偏航", "°"]
+    roll_deg: ["横滚", "°"], pitch_deg: ["俯仰", "°"], yaw_deg: ["偏航", "°"],
+    yaw_rate: ["偏航角速度", "rad/s"]
   }
 };
 const CONTROL_FIELDS = {
-  wheel_rpm: ["目标轮速", "rad/s"], wheel_current: ["轮电流", "A"], gimbal_torque: ["云台力矩", "N·m"]
+  wheel_rpm: ["目标轮速", "rad/s"], wheel_current: ["轮电流", "A"], gimbal_torque: ["云台力矩", "N·m"],
+  vision_active: ["视觉接管"], target_rad: ["控制目标", "rad"], vision_target_rad: ["视觉目标", "rad"]
 };
 const scope = {
   channels: new Map(), selected: new Set(), manual: new Map(),
@@ -1244,7 +1270,8 @@ scopeEl.canvas.addEventListener("wheel", event => {
 new ResizeObserver(scheduleScopeDraw).observe(scopeEl.canvas);
 updateScopeSelection();
 
-const visionDeg = document.getElementById("vision-deg");
+const visionYawDeg = document.getElementById("vision-yaw-deg");
+const visionPitchDeg = document.getElementById("vision-pitch-deg");
 const visionState = document.getElementById("vision-state");
 const visionError = document.getElementById("vision-error");
 let visionTimer = null;
@@ -1266,12 +1293,27 @@ async function postVision(query) {
   }
 }
 
-async function visionTick(radians, generation) {
+function visionQuery(yawDeg, pitchDeg) {
+  return "yaw=" + encodeURIComponent(String(yawDeg * Math.PI / 180)) +
+    "&pitch=" + encodeURIComponent(String(pitchDeg * Math.PI / 180));
+}
+
+function readVisionInputs() {
+  const yaw = visionYawDeg.valueAsNumber;
+  const pitch = visionPitchDeg.valueAsNumber;
+  if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) {
+    visionError.textContent = "请输入有效的 yaw / pitch 目标角度";
+    return null;
+  }
+  return {yaw: yaw, pitch: pitch};
+}
+
+async function visionTick(query, label, generation) {
   if (generation !== visionGeneration) return;
   try {
-    await postVision("rad=" + encodeURIComponent(String(radians)));
+    await postVision(query);
     if (generation !== visionGeneration) return;
-    visionState.textContent = "发送中 " + (radians * 180 / Math.PI).toFixed(1) + "°";
+    visionState.textContent = "持续发送 " + label;
     visionError.textContent = "";
   } catch (error) {
     if (generation !== visionGeneration) return;
@@ -1279,21 +1321,35 @@ async function visionTick(radians, generation) {
     visionError.textContent = error.message;
   }
   if (generation === visionGeneration) {
-    visionTimer = setTimeout(() => visionTick(radians, generation), 50);
+    visionTimer = setTimeout(() => visionTick(query, label, generation), 50);
   }
 }
 
-document.getElementById("vision-send").addEventListener("click", function () {
-  const degrees = visionDeg.valueAsNumber;
-  if (!Number.isFinite(degrees)) {
-    visionError.textContent = "请输入有效角度";
-    return;
-  }
+document.getElementById("vision-send").addEventListener("click", async function () {
+  const delta = readVisionInputs();
+  if (!delta) return;
   stopVisionTimer();
+  visionError.textContent = "";
+  try {
+    await postVision(visionQuery(delta.yaw, delta.pitch));
+    visionState.textContent = "已设 Yaw " + delta.yaw.toFixed(2) +
+      "° / Pitch " + delta.pitch.toFixed(2) + "°";
+  } catch (error) {
+    visionState.textContent = "发送失败";
+    visionError.textContent = error.message;
+  }
+});
+
+document.getElementById("vision-repeat").addEventListener("click", function () {
+  const delta = readVisionInputs();
+  if (!delta) return;
+  stopVisionTimer();
+  const label = "Yaw " + delta.yaw.toFixed(2) + "° / Pitch " +
+    delta.pitch.toFixed(2) + "° / 50ms";
   visionState.textContent = "发送中";
   visionError.textContent = "";
   const generation = visionGeneration;
-  visionTick(degrees * Math.PI / 180, generation);
+  visionTick(visionQuery(delta.yaw, delta.pitch), label, generation);
 });
 
 document.getElementById("vision-stop").addEventListener("click", async function () {

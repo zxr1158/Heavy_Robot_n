@@ -26,15 +26,17 @@
 namespace hr {
 
 struct HeadingFollowConfig {
+	/* Off keeps chassis_cmd.z at the task layer output. */
+	bool enabled = false;
 	/*
 	 * rad/s per rad of joint offset. The chassis yaw loop also contains the
 	 * wheel speed loop, the angular acceleration slew in Chassis and the
 	 * control period delay; above ~2.5 rad/s the closed loop is underdamped
 	 * and the chassis swings past the head before settling.
 	 */
-	float kp = 0.5F;
+	float kp = 1.0F;
 	/* Fraction of the head's yaw rate fed forward; 1 = exact. */
-	float feedforward_gain = 1.0F;
+	float feedforward_gain = 0.5F;
 	/* Offsets below this are noise: no correction, but feed-forward stays. */
 	float deadband_rad = 0.02F;
 	/* Output cap; keep it <= ChassisConfig::max_wz_rad_s. */

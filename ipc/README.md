@@ -7,25 +7,28 @@
 ## 业务数据
 
 `mailbox_protocol.h` 是两端唯一的布局契约（只依赖 C++17 标准库），布局变化时必须
-同步更新 `protocol::version` 和两端的头文件。当前版本 `0x48520001`，固定 128 字节。
+同步更新 `protocol::version` 和两端的头文件。当前版本 `0x48520003`，固定 88 字节。
 
-机器人 → 视觉（每个控制周期发布一次，`RobotToVision`）：
+机器人 → 视觉（每个控制周期发布一次，`RobotToVision`，布局由视觉端指定，32 字节）：
 
-- `timestamp_ns`：发布时的 `CLOCK_MONOTONIC` 纳秒时间戳
-- `yaw`：yaw 电机状态 `pos_rad` / `pos_total_rad` / `vel_rad_s` / `torque_nm` / `valid`
-- `pitch`：pitch 电机状态，字段同上
-- `imu_quat`：IMU 四元数（body-to-world，`w, x, y, z`）/ `valid`
+- `q[4]`：IMU 四元数（body-to-world，`w, x, y, z` 顺序）
+- `yaw_vel` / `pitch_vel`：yaw / pitch 电机角速度（rad/s）
+- `bullet_speed`：最近一次实际弹速（m/s），暂时保留，当前固定为 0
+- `bullet_count`：当前 17 mm 允许发弹量，暂时保留，当前固定为 0
+- `enemy_color`：0 未知 / 1 红方 / 2 蓝方，暂时保留，当前固定为 0
 
-视觉 → 机器人（目标变化时发布，`VisionCommand`）：
+视觉 → 机器人（每次新目标发布一次，`VisionCommand`，绝对目标，28 字节）：
 
-- `yaw_rad` / `yaw_valid`：yaw 目标角（rad）。单位与坐标系跟随云台当前模式：
-  Encoder 模式下为 yaw 电机多圈角度（与发布的 `yaw.pos_total_rad` 同坐标系）；
-  Cascade 模式下为 IMU yaw（`-pi..pi`）
-- `pitch_rad` / `pitch_valid`：pitch 目标机构角（rad），即 pitch 编码器读数减去
-  `PitchConfig::offset_rad`，机器人会限幅到 `[min_rad, max_rad]`
-- `timestamp_ns`：视觉端发送时刻（同主机单调时钟，可填 0）
-
-目标不需要一直发送：机器人侧有超时（默认 0.2 s），超时后 yaw/pitch 自动交回遥控器。
+- `mode`：0 不控制（交回遥控器），1 控制云台但不开火，2 控制云台且开火
+  （驱动拨弹盘使能；模式随云台视觉超时一起失效）
+- `yaw`：yaw 绝对目标角（rad）。坐标系跟随云台当前模式：Encoder 模式下为 yaw
+  电机多圈角度（与 `yaw.pos_total_rad` 同坐标系）；Cascade 模式下为 IMU yaw
+  （`-pi..pi`）
+- `pitch`：pitch 绝对目标角（rad），机构角坐标系（pitch 编码器读数减去
+  `PitchConfig::offset_rad`）；机器人限幅到 `[min_rad, max_rad]`
+- `yaw_vel` / `yaw_acc` / `pitch_vel` / `pitch_acc`：暂时忽略
+- 视觉端需持续刷新目标：机器人侧有超时（Gimbal / Pitch 默认 1.0 s），超时后
+  对应轴以及 `mode` 的拨弹盘接管自动交回遥控器
 
 ## 同步方式
 

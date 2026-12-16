@@ -1,0 +1,35 @@
+Start testing: Dec 17 01:10 CST
+----------------------------------------------------------
+1/2 Testing: imu_test
+1/2 Test: imu_test
+Command: "/home/nuc/igh-ecat/Heavy_Robot/build-encoder/imu_test"
+Directory: /home/nuc/igh-ecat/Heavy_Robot/build-encoder
+"imu_test" start time: Dec 17 01:10 CST
+Output:
+----------------------------------------------------------
+valid=1 roll=0.000042 rad
+valid=1 yaw=0.100037 rad rate=1.000372 rad/s
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"imu_test" end time: Dec 17 01:10 CST
+"imu_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/2 Testing: gantry_test
+2/2 Test: gantry_test
+Command: "/home/nuc/igh-ecat/Heavy_Robot/build-encoder/gantry_test"
+Directory: /home/nuc/igh-ecat/Heavy_Robot/build-encoder
+"gantry_test" start time: Dec 17 01:10 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"gantry_test" end time: Dec 17 01:10 CST
+"gantry_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 17 01:10 CST

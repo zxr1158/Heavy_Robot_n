@@ -111,6 +111,14 @@ struct ImuState {
 	float roll_rad = 0.0F;
 	float pitch_rad = 0.0F;
 	float yaw_rad = 0.0F;
+	/*
+	 * Bias-corrected yaw rate around the world vertical, rad/s. Taken from
+	 * the gyro (projected through the current roll/pitch), not from
+	 * differentiating yaw: the IMU updates slower than the control cycle and
+	 * its gateway timestamp is only millisecond-quantised, so a yaw
+	 * difference is mostly hold-and-jump noise.
+	 */
+	float yaw_rate_rad_s = 0.0F;
 	/* Body-to-world quaternion (w, x, y, z). */
 	float quat_w = 1.0F;
 	float quat_x = 0.0F;

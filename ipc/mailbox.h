@@ -28,7 +28,7 @@ class Mailbox {
   Mailbox(const Mailbox&) = delete;
   Mailbox& operator=(const Mailbox&) = delete;
 
-  /* Robot side: publish the current yaw/pitch motor and IMU state. */
+  /* Robot side: publish IMU attitude and gimbal velocities for vision. */
   void PublishState(const protocol::RobotToVision& state);
 
   /* Robot side: latest vision target. `sequence` changes when a new sample arrives. */

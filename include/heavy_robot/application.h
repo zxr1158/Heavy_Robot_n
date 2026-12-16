@@ -40,8 +40,9 @@ public:
 private:
 	static void HandleSignal(int signal_number);
 	static void SnapshotCallback(void* context, MasterSnapshot& snapshot);
-	static void VisionTargetCallback(void* context, float pitch_rad,
-					 bool valid);
+	static void VisionYawCallback(void* context, float yaw_rad, bool valid);
+	static void VisionPitchCallback(void* context, float pitch_rad,
+					bool valid);
 
 	void SeedZeroCommands();
 	void ConsoleLoop();

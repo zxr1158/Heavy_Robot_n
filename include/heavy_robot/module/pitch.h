@@ -46,10 +46,10 @@ struct PitchConfig {
 	float gravity_level_rad = 0.0F;
 
 	/*
-	 * A vision target is honoured while it is refreshed at least this often.
+	 * Vision corrections are honoured while refreshed at least this often.
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
-	float vision_timeout_s = 0.2F;
+	float vision_timeout_s = 1.0F;
 };
 
 class Pitch {
@@ -58,8 +58,19 @@ public:
 	void Stop();
 	bool Armed() const { return armed_; }
 
-	/* May be called from the vision thread with a mechanism angle. */
-	void SetVisionTarget(float pitch_rad, bool valid);
+	/*
+	 * Absolute pitch target in the mechanism frame (encoder minus offset_rad),
+	 * clamped to [min_rad, max_rad]. Call it whenever a new vision sample
+	 * arrives; the latest target replaces any earlier one. May be called from
+	 * another thread. valid=false (or a non-finite target) clears the vision
+	 * takeover.
+	 */
+	void SetVisionTarget(float pitch_target_rad, bool valid = true);
+
+	/* Last target and whether vision currently owns the pitch axis. */
+	float TargetRad() const { return target_rad_; }
+	bool VisionActive() const { return vision_active_; }
+	float LastVisionTargetRad() const { return vision_last_target_rad_; }
 
 	/* Returns false with zero torque until armed or on invalid feedback. */
 	bool Update(float stick, const JointState& motor, float dt_s,
@@ -67,6 +78,7 @@ public:
 
 private:
 	float ClampAngle(float mech_rad) const;
+	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);
 
 	PitchConfig config_{};
 	Pid rate_pid_{};
@@ -79,6 +91,9 @@ private:
 	std::atomic<bool> vision_valid_{false};
 	std::uint32_t vision_seq_seen_ = 0U;
 	float vision_age_s_ = 0.0F;
+	bool vision_active_ = false;
+	bool vision_was_active_ = false;
+	float vision_last_target_rad_ = 0.0F;
 };
 
 } // namespace hr

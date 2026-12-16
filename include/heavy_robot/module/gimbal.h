@@ -40,13 +40,13 @@ enum class GimbalMode {
 };
 
 struct GimbalConfig {
-	GimbalMode mode = GimbalMode::Encoder;
+	GimbalMode mode = GimbalMode::Cascade; /* 模式 */
 	float max_rate_rad_s = 6.0F;      /* 遥感满程速度 */
 	float max_head_rate_rad_s = 8.0F; /* 角速度目标限制 */
 
 	float torque_sign = 1.0F;         /* 方向*/
 	float angle_kp = 5.0F;            /* 角度增益 */
-	PidGains rate_gains{0.5F, 0.1F, 0.0F}; /*速度环PID增益*/
+	PidGains rate_gains{1.0F, 0.1F, 0.0F}; /*速度环PID增益*/
 	
 	float max_torque_nm = 3.0F; /*最大扭矩 */
 	float rate_integral_nm = 0.2F;/*速度环积分限幅 */
@@ -55,10 +55,10 @@ struct GimbalConfig {
 	float max_torque_rate_nm_s = 30.0F;
 
 	/*
-	 * A vision target is honoured while it is refreshed at least this often.
+	 * Vision corrections are honoured while refreshed at least this often.
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
-	float vision_timeout_s = 0.2F;
+	float vision_timeout_s = 1.0F;
 };
 
 class Gimbal {
@@ -69,16 +69,23 @@ public:
 		    const ImuState& imu, float dt_s, float& torque_nm);
 
 	/*
-	 * Absolute yaw target angle in radians, in the frame the active mode holds:
+	 * Absolute yaw target in radians, in the frame the active mode holds:
 	 * Encoder mode uses the yaw motor's multi-turn angle (JointState::
-	 * pos_total_rad), Cascade mode uses the IMU yaw (-pi..pi). Call it whenever
-	 * a new target arrives; stop refreshing to let the stick take over after
-	 * vision_timeout_s. Non-finite targets are treated as invalid.
+	 * pos_total_rad), Cascade mode uses the IMU yaw (-pi..pi). Call it
+	 * whenever a new vision sample arrives; the latest target replaces any
+	 * earlier one. Stop refreshing to let the stick take over after
+	 * vision_timeout_s. valid=false (or a non-finite target) clears the
+	 * vision takeover.
 	 */
-	void SetVisionTarget(float yaw_rad, bool valid = true);
+	void SetVisionTarget(float yaw_target_rad, bool valid = true);
+
+	/* Last control target and whether vision currently owns the yaw axis. */
+	float TargetRad() const { return target_rad_; }
+	bool VisionActive() const { return vision_active_; }
+	float LastVisionTargetRad() const { return vision_last_target_rad_; }
 
 private:
-	bool VisionActive(float dt_s);
+	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);
 
 	bool UpdateOpenLoop(const GimbalCommand& command, float dt_s,
 			    float& torque_nm);
@@ -90,10 +97,8 @@ private:
 	GimbalConfig config_{};
 	Pid rate_pid_{};
 	float target_rad_ = 0.0F;
-	float previous_yaw_rad_ = 0.0F;
 	float open_loop_torque_nm_ = 0.0F;
 	bool running_ = false;
-	bool have_yaw_ = false;
 
 	/* Vision input, written by another thread, read by the control loop. */
 	std::atomic<float> vision_target_rad_{0.0F};
@@ -101,6 +106,10 @@ private:
 	std::atomic<bool> vision_valid_{false};
 	std::uint32_t vision_seq_seen_ = 0U;
 	float vision_age_s_ = 0.0F;
+	bool vision_active_ = false;
+	bool vision_was_active_ = false;
+	float vision_active_target_rad_ = 0.0F;
+	float vision_last_target_rad_ = 0.0F;
 };
 
 } // namespace hr

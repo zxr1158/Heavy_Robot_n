@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/imu_test.dir/tests/imu_test.cpp.o -o imu_test  -Wl,-rpath,/usr/local/lib libheavy_robot_core.a ipc/libposix_mailbox.a -lrt /usr/local/lib/libethercat.so -lm 

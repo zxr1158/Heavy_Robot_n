@@ -1,0 +1,2 @@
+/usr/bin/ar qc libposix_mailbox.a CMakeFiles/posix_mailbox.dir/mailbox.cpp.o
+/usr/bin/ranlib libposix_mailbox.a

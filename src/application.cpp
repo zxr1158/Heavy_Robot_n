@@ -20,6 +20,7 @@
 
 #include "heavy_robot/command.h"
 #include "heavy_robot/control/launcher_control.h"
+#include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/topology.h"
 #include "mailbox.h"
 
@@ -173,7 +174,8 @@ int Application::Run()
 			config.slave_count = options_.display_slaves;
 		}
 		config.snapshot = &Application::SnapshotCallback;
-		config.vision_target = &Application::VisionTargetCallback;
+		config.vision_yaw = &Application::VisionYawCallback;
+		config.vision_pitch = &Application::VisionPitchCallback;
 		config.context = this;
 		std::string error;
 		if (!telemetry_.Start(config, error)) 
@@ -215,8 +217,18 @@ void Application::SnapshotCallback(void* context,
 	}
 }
 
-void Application::VisionTargetCallback(void* context, float pitch_rad,
-				       bool valid)
+void Application::VisionYawCallback(void* context, float yaw_rad, bool valid)
+{
+	auto* application = static_cast<Application*>(context);
+	RobotControl* robot = application->cyclic_.Robot();
+
+	if (robot != nullptr) {
+		robot->SetVisionYawTarget(yaw_rad, valid);
+	}
+}
+
+void Application::VisionPitchCallback(void* context, float pitch_rad,
+				      bool valid)
 {
 	auto* application = static_cast<Application*>(context);
 	LauncherControl* launcher = application->cyclic_.Launcher();

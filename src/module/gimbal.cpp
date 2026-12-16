@@ -30,32 +30,43 @@ void Gimbal::Configure(const GimbalConfig& config)
 void Gimbal::Stop()
 {
 	running_ = false;
-	have_yaw_ = false;
 	open_loop_torque_nm_ = 0.0F;
 	rate_pid_.Reset();
-	vision_seq_seen_ = 0U;
+	/* Drop samples queued while stopped; only new samples may act. */
+	vision_seq_seen_ = vision_seq_.load(std::memory_order_acquire);
+	vision_target_rad_.store(0.0F, std::memory_order_relaxed);
 	vision_age_s_ = 0.0F;
+	vision_active_ = false;
+	vision_was_active_ = false;
+	vision_active_target_rad_ = 0.0F;
+	vision_last_target_rad_ = 0.0F;
 }
 
-void Gimbal::SetVisionTarget(float yaw_rad, bool valid)
+void Gimbal::SetVisionTarget(float yaw_target_rad, bool valid)
 {
-	if (!std::isfinite(yaw_rad)) {
-		valid = false;
-		yaw_rad = 0.0F;
+	if (!std::isfinite(yaw_target_rad) || !valid) {
+		vision_target_rad_.store(0.0F, std::memory_order_relaxed);
+		vision_valid_.store(false, std::memory_order_relaxed);
+		vision_seq_.fetch_add(1U, std::memory_order_release);
+		return;
 	}
-	/* Publish the new sample before updating the freshness counter. */
-	vision_target_rad_.store(yaw_rad, std::memory_order_relaxed);
-	vision_valid_.store(valid, std::memory_order_relaxed);
+	/* Publish the new target before updating the freshness counter. */
+	vision_target_rad_.store(yaw_target_rad, std::memory_order_relaxed);
+	vision_valid_.store(true, std::memory_order_relaxed);
 	vision_seq_.fetch_add(1U, std::memory_order_release);
 }
 
-bool Gimbal::VisionActive(float dt_s)
+bool Gimbal::VisionActive(float dt_s, bool& new_sample, float& target_rad)
 {
 	const std::uint32_t seq = vision_seq_.load(std::memory_order_acquire);
 
+	new_sample = false;
+	target_rad = 0.0F;
 	if (seq != vision_seq_seen_) {
 		vision_seq_seen_ = seq;
 		vision_age_s_ = 0.0F;
+		new_sample = true;
+		target_rad = vision_target_rad_.load(std::memory_order_relaxed);
 	} else {
 		vision_age_s_ += dt_s;
 	}
@@ -94,7 +105,17 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 	}
 	/* Multi-turn angle: the single-turn pos_rad wraps at +-p_max. */
 	const float position = motor.pos_total_rad;
-	const bool vision = VisionActive(dt_s);
+	bool new_sample = false;
+	float vision_target = 0.0F;
+	const bool vision = VisionActive(dt_s, new_sample, vision_target);
+	if (new_sample) {
+		vision_active_target_rad_ = vision_target;
+		vision_last_target_rad_ = vision_target;
+	}
+	if (!vision && vision_was_active_) {
+		/* Hand the stick a clean start from the current head angle. */
+		target_rad_ = position;
+	}
 
 	if (!running_) {
 		/* Hold wherever the head points now, so arming does not swing it. */
@@ -103,17 +124,27 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 		running_ = true;
 	}
 
+	if (vision) {
+		target_rad_ = vision_active_target_rad_;
+	}
+	vision_was_active_ = vision;
+	vision_active_ = vision;
+
 	const float stick_rate = vision
 		? 0.0F
 		: command.yaw * config_.max_rate_rad_s;
 	const float requested = vision
-		? vision_target_rad_.load(std::memory_order_relaxed)
+		? vision_active_target_rad_
 		: target_rad_ + stick_rate * dt_s;
 	float error = requested - position;
 
 	/* The target never leads the head far, so a blocked head cannot wind up. */
 	error = std::clamp(error, -config_.max_lead_rad, config_.max_lead_rad);
-	target_rad_ = position + error;
+	if (vision) {
+		target_rad_ = vision_active_target_rad_;
+	} else {
+		target_rad_ = position + error;
+	}
 	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
 		-config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
 	const float torque =config_.torque_sign *rate_pid_.Step(rate_target, motor.vel_rad_s, dt_s);
@@ -152,16 +183,28 @@ bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
 			   float dt_s, float& torque_nm)
 {
 	const float yaw = imu.yaw_rad;
-	float measured_rate = 0.0F;
+	/*
+	 * The rate loop takes the gyro rate. Differentiating the ESKF yaw per
+	 * control cycle sees repeated samples as zero rate and fresh samples as
+	 * a jump (the IMU updates near 1 kHz, the loop at 1.25 kHz, and the
+	 * gateway timestamp is quantised to 1 ms), which shows up as torque
+	 * ripple at the sample rate.
+	 */
+	const float measured_rate = std::isfinite(imu.yaw_rate_rad_s)
+		? imu.yaw_rate_rad_s
+		: 0.0F;
 
-	if (have_yaw_) {
-		/* Wrapped delta, so crossing +-pi does not spike the derivative. */
-		measured_rate = WrapRad(yaw - previous_yaw_rad_) / dt_s;
+	bool new_sample = false;
+	float vision_target = 0.0F;
+	const bool vision = VisionActive(dt_s, new_sample, vision_target);
+	if (new_sample) {
+		vision_active_target_rad_ = WrapRad(vision_target);
+		vision_last_target_rad_ = vision_target;
 	}
-	previous_yaw_rad_ = yaw;
-	have_yaw_ = true;
-
-	const bool vision = VisionActive(dt_s);
+	if (!vision && vision_was_active_) {
+		/* Hand the stick a clean start from the current head angle. */
+		target_rad_ = yaw;
+	}
 
 	if (!running_) {
 		/* Hold wherever the head points now, so arming does not swing it. */
@@ -170,30 +213,32 @@ bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
 		running_ = true;
 	}
 
-	const float stick_rate = vision
-		? 0.0F
-		: command.yaw * config_.max_rate_rad_s;
-	const float requested = vision
-		? vision_target_rad_.load(std::memory_order_relaxed)
-		: target_rad_ + stick_rate * dt_s;
+	if (vision) {
+		target_rad_ = vision_active_target_rad_;
+	}
+	vision_was_active_ = vision;
+	vision_active_ = vision;
+
+	const float stick_rate = vision? 0.0F:
+	command.yaw * config_.max_rate_rad_s;
+
+	const float requested = vision?
+	vision_active_target_rad_: target_rad_ + stick_rate * dt_s;
 	float error = WrapRad(requested - yaw);
 
 	/* The target never leads the head far, so a blocked head cannot wind up. */
 	error = std::clamp(error, -config_.max_lead_rad, config_.max_lead_rad);
-	target_rad_ = WrapRad(yaw + error);
+	if (vision) {
+		target_rad_ = vision_active_target_rad_;
+	} else {
+		target_rad_ = WrapRad(yaw + error);
+	}
 
 	/* Feed the stick rate forward so turning does not wait for an error. */
 	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
-		-config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
-	/*
-	 * The head IMU yaw and the DM4310's positive torque/position are both
-	 * counter-clockwise positive, so the rate loop's torque goes straight to
-	 * the motor. If the motor is mounted reversed ("positive torque turns the
-	 * head clockwise"), set GimbalConfig::torque_sign to -1: otherwise this
-	 * loop is positive feedback and the head runs away at power-on.
-	 */
-	const float torque = config_.torque_sign *
-			     rate_pid_.Step(rate_target, measured_rate, dt_s);
+    -config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
+
+	const float torque = config_.torque_sign * rate_pid_.Step(rate_target, measured_rate, dt_s);
 
 	if (!std::isfinite(torque)) 
 	{

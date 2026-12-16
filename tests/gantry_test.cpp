@@ -10,6 +10,7 @@
 #include "heavy_robot/command.h"
 #include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/module/gantry.h"
+#include "heavy_robot/module/pitch.h"
 
 namespace {
 
@@ -743,6 +744,32 @@ void CheckHeadFrameChassis()
 	same_wheels(0.0F, 1.0F, -1.0F, 0.0F); /* left stick -> body backward */
 }
 
+void CheckChassisRotation()
+{
+	ChassisConfig config;
+	for (float direction : {-1.0F, 1.0F}) {
+		Chassis chassis;
+		chassis.Configure(config);
+		ChassisCommand cmd{};
+		cmd.z = direction;
+		WheelTarget wheels{};
+		chassis.Update(cmd, config.yaw_zero_rad, true, kDt, wheels);
+		// With the installed motor signs, pure yaw needs equal signed motor rpm.
+		for (float rpm : wheels.motor_rpm) {
+			Check(rpm * direction > 0.0F && rpm == wheels.motor_rpm[0],
+			      "pure yaw must drive all four motors at the same signed rpm");
+		}
+
+		std::array<float, kChassisWheelCount> rates{};
+		MecanumInverse(config.geometry, 0.12F, -0.08F, direction * 0.2F, rates);
+		float vx, vy, wz;
+		MecanumForward(config.geometry, rates, vx, vy, wz);
+		Check(std::fabs(vx - 0.12F) < 1e-5F && std::fabs(vy + 0.08F) < 1e-5F &&
+		      std::fabs(wz - direction * 0.2F) < 1e-5F,
+		      "mixed chassis motion must round-trip through wheel speeds");
+	}
+}
+
 void CheckYawFeedbackSigns()
 {
 	/*
@@ -753,6 +780,7 @@ void CheckYawFeedbackSigns()
 	 */
 	HeadingFollow follow;
 	HeadingFollowConfig follow_config;
+	follow_config.enabled = true;
 	follow.Configure(follow_config);
 	Check(follow.Update(0.2F, 0.0F, true) > 0.0F,
 	      "heading follow must command counter-clockwise chassis yaw for positive heading");
@@ -766,12 +794,216 @@ void CheckYawFeedbackSigns()
 	ImuState imu{};
 	imu.valid = true;
 	imu.yaw_rad = 0.0F;
+	imu.yaw_rate_rad_s = 0.0F;
 	float torque = 0.0F;
 	Check(gimbal.Update({}, motor, imu, kDt, torque) && torque == 0.0F,
 	      "gimbal cascade must first hold the current heading");
-	imu.yaw_rad = 0.1F; /* +2 rad/s of counter-clockwise head rate, dt = 0.05 s */
-	Check(gimbal.Update({}, motor, imu, 0.05F, torque) && torque < 0.0F,
+	imu.yaw_rate_rad_s = 2.0F; /* counter-clockwise head rate from the gyro */
+	Check(gimbal.Update({}, motor, imu, kDt, torque) && torque < 0.0F,
 	      "gimbal cascade must brake counter-clockwise head rotation");
+}
+
+void CheckVisionTargets()
+{
+	/*
+	 * Vision publishes absolute targets: every new sample replaces the
+	 * target, the extra derivative fields are ignored, and a timeout hands
+	 * the axis back to the stick.
+	 */
+	Gimbal gimbal;
+	GimbalConfig gimbal_config;
+	gimbal_config.mode = GimbalMode::Cascade;
+	gimbal_config.vision_timeout_s = 0.5F;
+	gimbal_config.max_lead_rad = 2.0F;
+	gimbal.Configure(gimbal_config);
+	JointState motor{};
+	motor.valid = true;
+	ImuState imu{};
+	imu.valid = true;
+	float torque = 0.0F;
+	Check(gimbal.Update({}, motor, imu, kDt, torque),
+	      "gimbal cascade must run for the vision test");
+
+	gimbal.SetVisionTarget(0.2F, true);
+	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
+	      gimbal.VisionActive() &&
+	      std::fabs(gimbal.TargetRad() - 0.2F) < 1e-4F,
+	      "absolute yaw target must be tracked");
+	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
+	      std::fabs(gimbal.TargetRad() - 0.2F) < 1e-4F,
+	      "a consumed vision target must persist");
+
+	/* The latest target replaces earlier ones instead of accumulating. */
+	gimbal.SetVisionTarget(0.05F, true);
+	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
+	      std::fabs(gimbal.TargetRad() - 0.05F) < 1e-4F,
+	      "latest yaw target must replace the previous target");
+	gimbal.SetVisionTarget(0.03F, true);
+	gimbal.SetVisionTarget(0.02F, true);
+	imu.yaw_rad = 0.1F;
+	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
+	      std::fabs(gimbal.TargetRad() - 0.02F) < 1e-4F,
+	      "targets published between cycles must not accumulate");
+
+	for (int i = 0; i < 60; ++i) {
+		gimbal.Update({}, motor, imu, kDt, torque);
+	}
+	Check(!gimbal.VisionActive(),
+	      "vision takeover must expire after the timeout");
+	const float held = gimbal.TargetRad();
+	Check(gimbal.Update({0.5F}, motor, imu, kDt, torque) &&
+	      gimbal.TargetRad() > held,
+	      "stick must take over after the vision timeout");
+
+	imu.yaw_rad = 0.4F;
+	gimbal.SetVisionTarget(-0.3F, true);
+	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
+	      std::fabs(gimbal.TargetRad() + 0.3F) < 1e-4F,
+	      "absolute yoke target must not depend on the current heading");
+	gimbal.SetVisionTarget(0.0F, false);
+	gimbal.Update({}, motor, imu, kDt, torque);
+	Check(!gimbal.VisionActive(),
+	      "valid=false must clear vision takeover");
+
+	Pitch pitch;
+	PitchConfig pitch_config;
+	pitch_config.vision_timeout_s = 0.5F;
+	pitch.Configure(pitch_config);
+	JointState pitch_motor{};
+	pitch_motor.valid = true;
+	pitch_motor.pos_total_rad = pitch_config.offset_rad; /* mech angle 0 */
+	float pitch_torque = 0.0F;
+	Check(pitch.Update(0.0F, pitch_motor, kDt, pitch_torque) &&
+	      pitch.Armed(),
+	      "pitch must arm at the current mechanism angle");
+	pitch.SetVisionTarget(0.1F, true);
+	pitch.SetVisionTarget(0.05F, true);
+	Check(pitch.Update(0.0F, pitch_motor, kDt, pitch_torque) &&
+	      pitch.VisionActive() &&
+	      std::fabs(pitch.TargetRad() - 0.05F) < 1e-4F,
+	      "latest pitch target must replace earlier targets");
+	pitch.SetVisionTarget(1.0F, true);
+	pitch.Update(0.0F, pitch_motor, kDt, pitch_torque);
+	Check(std::fabs(pitch.TargetRad() - pitch_config.max_rad) < 1e-5F,
+	      "pitch target must clamp to the mechanism limit");
+}
+
+void CheckVisionFeedMode()
+{
+	RobotControlConfig config;
+	config.gantry.enabled = false;
+	config.gimbal.mode = GimbalMode::Off;
+	config.gimbal.vision_timeout_s = 0.5F;
+	RobotControl control(config, kBoard1MotorRoles, kBoard1MotorRoleCount);
+	RobotState robot{};
+	robot.operational = robot.link_up = robot.robot_enabled = true;
+	robot.remote.valid = true;
+	robot.joint_count = kBoard1MotorRoleCount;
+	robot.dt_s = kDt;
+	robot.time_ns = 1000000000ULL;
+	JointState& feed = robot.joints[1]; /* MotorRole::Trigger slot */
+	feed.valid = true;
+	feed.vel_rad_s = 0.0F;
+	MotorOutput output;
+	const auto step = [&] {
+		robot.time_ns += 10000000ULL;
+		feed.feedback_time_ns = robot.time_ns;
+		control.Step(robot, output);
+	};
+	/* Arm the remote with one zero cycle. */
+	step();
+	robot.remote.left_switch = 1U;
+	step();
+	Check(output.command[1] != 0.0F && control.TriggerActive(),
+	      "remote switch must run the feed wheel");
+
+	control.SetVisionMode(1U);
+	step();
+	Check(output.command[1] == 0.0F && !control.TriggerActive(),
+	      "vision mode 1 must disable feeding");
+
+	control.SetVisionMode(2U);
+	robot.remote.left_switch = 0U;
+	step();
+	Check(output.command[1] != 0.0F && control.TriggerActive(),
+	      "vision mode 2 must enable feeding");
+
+	control.SetVisionMode(0U);
+	step();
+	Check(output.command[1] == 0.0F && !control.TriggerActive(),
+	      "vision mode 0 must hand the feed wheel back to the remote");
+
+	control.SetVisionMode(2U);
+	for (int i = 0; i < 60; ++i) {
+		step();
+	}
+	Check(output.command[1] == 0.0F && !control.TriggerActive(),
+	      "vision feed takeover must expire after the timeout");
+}
+
+void CheckChassisFollow()
+{
+	/*
+	 * Chassis follow must only run with the IMU cascade holding the head:
+	 * in encoder mode the gimbal holds the joint angle itself, so chasing it
+	 * with the wheels would spin forever.
+	 */
+	const auto run = [](GimbalMode mode, bool follow_enabled, float yaw_rad,
+			    MotorOutput& output) {
+		RobotControlConfig config;
+		config.gantry.enabled = false;
+		config.chassis.yaw_zero_rad = 0.0F;
+		config.gimbal.mode = mode;
+		config.follow.enabled = follow_enabled;
+		RobotControl control(config, kBoard1MotorRoles, kBoard1MotorRoleCount);
+		RobotState robot{};
+		robot.operational = robot.link_up = robot.robot_enabled = true;
+		robot.remote.valid = true;
+		robot.joint_count = kBoard1MotorRoleCount;
+		robot.dt_s = kDt;
+		robot.time_ns = 1000000000ULL;
+		robot.imu.valid = true;
+		robot.imu.yaw_rad = 0.0F;
+		JointState& yaw = robot.joints[0];
+		yaw.valid = true;
+		yaw.pos_rad = yaw_rad;
+		yaw.pos_total_rad = yaw_rad;
+		yaw.feedback_time_ns = robot.time_ns;
+		for (std::size_t i = 0; i < kChassisWheelCount; ++i) {
+			robot.joints[control.WheelSlot(i)].valid = true;
+			robot.joints[control.WheelSlot(i)].feedback_time_ns = robot.time_ns;
+		}
+		control.Step(robot, output);
+	};
+	const auto wheels_driven = [](const MotorOutput& output) {
+		std::array<bool, 4> seen{};
+		for (const auto slot : {6U, 7U, 8U, 9U}) {
+			seen[slot - 6U] = output.command[slot] != 0.0F;
+		}
+		return seen[0] || seen[1] || seen[2] || seen[3];
+	};
+
+	MotorOutput positive;
+	run(GimbalMode::Cascade, true, 0.2F, positive);
+	Check(wheels_driven(positive),
+	      "chassis follow must rotate the wheels toward a positive yaw offset");
+
+	MotorOutput negative;
+	run(GimbalMode::Cascade, true, -0.2F, negative);
+	for (const auto slot : {6U, 7U, 8U, 9U}) {
+		Check(positive.command[slot] < 0.0F && negative.command[slot] > 0.0F,
+		      "follow must map positive yaw error to negative motor commands and vice versa");
+	}
+
+	MotorOutput encoder;
+	run(GimbalMode::Encoder, true, 0.2F, encoder);
+	Check(!wheels_driven(encoder),
+	      "chassis follow must stay off outside the IMU cascade");
+
+	MotorOutput disabled;
+	run(GimbalMode::Cascade, false, 0.2F, disabled);
+	Check(!wheels_driven(disabled),
+	      "chassis follow must stay off when disabled in config");
 }
 
 void CheckRemoteDisable()
@@ -958,7 +1190,11 @@ int main()
 	CheckRobotControlOwnership();
 	CheckChassisAfterGantryFault();
 	CheckHeadFrameChassis();
+	CheckChassisRotation();
 	CheckYawFeedbackSigns();
+	CheckVisionTargets();
+	CheckVisionFeedMode();
+	CheckChassisFollow();
 	CheckRemoteDisable();
 	CheckInhibitedCanOutput();
 	CheckCubeMarsEnableOnce();

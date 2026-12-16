@@ -43,8 +43,9 @@ bool MecanumInverse(const MecanumGeometry& geometry, float vx, float vy,float wz
 	const float arm = geometry.half_length_m + geometry.half_width_m;
 	const float inv_r = 1.0F / geometry.wheel_radius_m;
 	wheel_rad_s[ChassisWheelFrontLeft] = (vx - vy - arm * wz) * inv_r;
-	wheel_rad_s[ChassisWheelFrontRight] = (vx + vy + arm * wz) * inv_r;
-	wheel_rad_s[ChassisWheelRearLeft] = (vx + vy - arm * wz) * inv_r;
+	// 本车平移轴已对调，旋转项按实际轮位分组，电机安装方向由 wheel_sign 处理。
+	wheel_rad_s[ChassisWheelFrontRight] = (vx + vy - arm * wz) * inv_r;
+	wheel_rad_s[ChassisWheelRearLeft] = (vx + vy + arm * wz) * inv_r;
 	wheel_rad_s[ChassisWheelRearRight] = (vx - vy + arm * wz) * inv_r;
     /*----------------*/
 
@@ -80,7 +81,7 @@ void MecanumForward(const MecanumGeometry& geometry,
 
 	vx = (fl + fr + rl + rr) * r * 0.25F;
 	vy = (-fl + fr + rl - rr) * r * 0.25F;
-	wz = arm > 0.0F ? (-fl + fr - rl + rr) * r * 0.25F / arm : 0.0F;
+	wz = arm > 0.0F ? (-fl - fr + rl + rr) * r * 0.25F / arm : 0.0F;
 }
 
 } 

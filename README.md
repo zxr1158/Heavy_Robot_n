@@ -1,5 +1,12 @@
 # Heavy_Robot
 
+```bash
+sudo systemctl start ethercat
+sudo ./build/heavy_robot -c 600 #常用
+sudo ./build/heavy_robot -c 1000 -a 2 -p 80 -w 8080
+```
+
+
 本工程用于 AGV 运载小车。发射机构仅用于运送货物，通过向货物施力使其移动。拨盘用于筛选货物。
 
 基于 `Master/` 的 **C++17 重构版 IgH EtherCAT 主站**。核心的 PDO 收发、从站配置、
@@ -178,12 +185,6 @@ cmake --build build -j
 ## 运行
 
 需要 root（或 `CAP_NET_RAW`），并先启动 IgH 服务（`/dev/EtherCAT0` 存在）：
-
-```bash
-sudo systemctl start ethercat
-sudo ./build/heavy_robot
-sudo ./build/heavy_robot -c 1000 -a 2 -p 80 -w 8080
-```
 
 参数与 `Master/` 基本一致：
 

@@ -28,6 +28,8 @@
 #define HEAVY_ROBOT_CONTROL_ROBOT_CONTROL_H_
 
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <optional>
 
 #include "heavy_robot/algorithm/pid.h"
@@ -75,13 +77,23 @@ public:
 	}
 	float GimbalTorque() const { return gimbal_torque_; }
 	bool TriggerActive() const { return trigger_active_; }
+	float GimbalTargetRad() const { return gimbal_.TargetRad(); }
+	bool GimbalVisionActive() const { return gimbal_.VisionActive(); }
+	float GimbalVisionTargetRad() const { return gimbal_.LastVisionTargetRad(); }
 
-	/* Vision hand-off for yaw; see Gimbal::SetVisionTarget. */
+	/* Absolute vision yaw target; see Gimbal::SetVisionTarget. */
 	void SetVisionYawTarget(float yaw_rad, bool valid = true);
+	/*
+	 * Vision mode from the shared-memory command: 0 releases the feed wheel
+	 * to the remote, 1 disables feeding, 2 enables feeding. Expires with the
+	 * gimbal vision timeout. Safe to call from another thread.
+	 */
+	void SetVisionMode(std::uint8_t mode);
 
 private:
 	void ResetMotion();
 	bool StepStairs(const RobotState& state, MotorOutput& out);
+	std::uint8_t VisionMode(float dt_s);
 	bool next_stair_up_ = true;
 	bool stair_active_ = false;
 	bool switch_released_ = false;
@@ -106,6 +118,12 @@ private:
 	std::size_t trigger_slot_ = kNoSlot;
 	float gimbal_torque_ = 0.0F;
 	bool trigger_active_ = false;
+	/* Vision mode hand-off, written by another thread, read in Step. */
+	std::atomic<std::uint8_t> requested_vision_mode_{0U};
+	std::atomic<std::uint32_t> vision_mode_seq_{0U};
+	std::uint32_t vision_mode_seq_seen_ = 0U;
+	float vision_mode_age_s_ = 0.0F;
+	std::uint8_t vision_mode_active_ = 0U;
 };
 
 } // namespace hr

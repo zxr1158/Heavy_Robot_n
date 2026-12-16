@@ -426,19 +426,47 @@ void TelemetryServer::HandleClient(int fd)
 
 	if (std::strcmp(method, "POST") == 0) {
 		if (std::strcmp(target, "/api/vision") == 0) {
-			if (config_.vision_target == nullptr) {
+			if (config_.vision_yaw == nullptr &&
+			    config_.vision_pitch == nullptr) {
 				SendText(fd, "503 Service Unavailable",
 					 "vision target unavailable\n");
 			} else if (QueryHasKey(params, "clear")) {
-				config_.vision_target(config_.context, 0.0F, false);
+				if (config_.vision_yaw != nullptr) {
+					config_.vision_yaw(config_.context, 0.0F,
+							   false);
+				}
+				if (config_.vision_pitch != nullptr) {
+					config_.vision_pitch(config_.context, 0.0F,
+							     false);
+				}
 				SendText(fd, "200 OK", "cleared\n");
 			} else {
-				float radians = 0.0F;
-				if (!QueryFloat(params, "rad", radians)) {
+				const bool has_yaw = QueryHasKey(params, "yaw");
+				const bool has_pitch = QueryHasKey(params, "pitch");
+				float yaw = 0.0F;
+				float pitch = 0.0F;
+				if ((!has_yaw && !has_pitch) ||
+				    (has_yaw && !QueryFloat(params, "yaw", yaw)) ||
+				    (has_pitch &&
+				     !QueryFloat(params, "pitch", pitch))) {
 					SendText(fd, "400 Bad Request",
-						 "expected rad=<float> or clear=1\n");
+						 "expected yaw=<float>, pitch=<float>, or clear=1\n");
+				} else if ((has_yaw &&
+					    config_.vision_yaw == nullptr) ||
+					   (has_pitch &&
+					    config_.vision_pitch == nullptr)) {
+					SendText(fd, "503 Service Unavailable",
+						 "vision target unavailable\n");
 				} else {
-					config_.vision_target(config_.context, radians, true);
+					if (has_yaw) {
+						config_.vision_yaw(config_.context,
+								   yaw, true);
+					}
+					if (has_pitch) {
+						config_.vision_pitch(config_.context,
+								     pitch,
+								     true);
+					}
 					SendText(fd, "200 OK", "ok\n");
 				}
 			}
@@ -543,6 +571,8 @@ std::string TelemetryServer::BuildJson(
 			"\"armed\":%u,\"operational\":%u,\"link_up\":%u,"
 			"\"robot_enabled\":%u,\"remote_valid\":%u,"
 			"\"left_switch\":%u,\"gimbal_torque\":%.6g,"
+			"\"vision_active\":%u,\"target_rad\":%.6g,"
+			"\"vision_target_rad\":%.6g,"
 			"\"wheel_rpm\":[%.6g,%.6g,%.6g,%.6g],"
 			"\"wheel_current\":[%.6g,%.6g,%.6g,%.6g]}",
 			state.control.enabled ? 1U : 0U,
@@ -554,6 +584,9 @@ std::string TelemetryServer::BuildJson(
 			state.control.remote_valid ? 1U : 0U,
 			state.control.left_switch,
 			FiniteOrZero(state.control.gimbal_torque_nm),
+			state.control.vision_active ? 1U : 0U,
+			FiniteOrZero(state.control.target_rad),
+			FiniteOrZero(state.control.vision_target_rad),
 			FiniteOrZero(state.control.wheel_rpm[0]),
 			FiniteOrZero(state.control.wheel_rpm[1]),
 			FiniteOrZero(state.control.wheel_rpm[2]),
@@ -702,13 +735,14 @@ void TelemetryServer::AppendBlocks(std::string& out,
 	const double roll = FiniteOrZero(state.imu.roll_rad);
 	const double pitch = FiniteOrZero(state.imu.pitch_rad);
 	const double yaw = FiniteOrZero(state.imu.yaw_rad);
+	const double yaw_rate = FiniteOrZero(state.imu.yaw_rate_rad_s);
 	AppendFmt(out,
 		  ",{\"kind\":\"imu\",\"roll\":%.2f,"
 		  "\"pitch\":%.2f,\"yaw\":%.2f,"
 		  "\"roll_deg\":%.2f,\"pitch_deg\":%.2f,"
-		  "\"yaw_deg\":%.2f}",
+		  "\"yaw_deg\":%.2f,\"yaw_rate\":%.6g}",
 		  roll, pitch, yaw, roll * kRadToDeg, pitch * kRadToDeg,
-		  yaw * kRadToDeg);
+		  yaw * kRadToDeg, yaw_rate);
 }
 
 } // namespace hr

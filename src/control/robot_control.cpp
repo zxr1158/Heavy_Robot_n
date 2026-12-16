@@ -91,6 +91,32 @@ void RobotControl::SetVisionYawTarget(float yaw_rad, bool valid)
 	gimbal_.SetVisionTarget(yaw_rad, valid);
 }
 
+void RobotControl::SetVisionMode(std::uint8_t mode)
+{
+	requested_vision_mode_.store(mode <= 2U ? mode : 0U,
+				     std::memory_order_relaxed);
+	vision_mode_seq_.fetch_add(1U, std::memory_order_release);
+}
+
+std::uint8_t RobotControl::VisionMode(float dt_s)
+{
+	const std::uint32_t seq =
+		vision_mode_seq_.load(std::memory_order_acquire);
+	if (seq != vision_mode_seq_seen_) {
+		vision_mode_seq_seen_ = seq;
+		vision_mode_age_s_ = 0.0F;
+		vision_mode_active_ = requested_vision_mode_.load(
+			std::memory_order_relaxed);
+	} else {
+		vision_mode_age_s_ += dt_s;
+	}
+	const float timeout = config_.gimbal.vision_timeout_s;
+	if (!(timeout > 0.0F) || vision_mode_age_s_ > timeout) {
+		vision_mode_active_ = 0U;
+	}
+	return vision_mode_active_;
+}
+
 void RobotControl::Reset()
 {
 	task_.Reset();
@@ -110,6 +136,9 @@ void RobotControl::ResetMotion()
 	wheels_ = WheelTarget{};
 	gimbal_torque_ = 0.0F;
 	trigger_active_ = false;
+	vision_mode_seq_seen_ = vision_mode_seq_.load(std::memory_order_acquire);
+	vision_mode_age_s_ = 0.0F;
+	vision_mode_active_ = 0U;
 }
 
 bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
@@ -219,10 +248,17 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 	}
 	/*REMOTE数据拷贝*/
 	task_.Update(state, targets_);
-	if (!targets_.enable) 
+	if (!targets_.enable)
 	{
 		Reset();
 		return;
+	}
+	/* Vision mode overrides the feed wheel while it is fresh. */
+	const std::uint8_t vision_mode = VisionMode(state.dt_s);
+	if (vision_mode == 1U) {
+		targets_.trigger = false;
+	} else if (vision_mode == 2U) {
+		targets_.trigger = true;
 	}
     /*--拿到YAW角度的偏置--*/
 	const JointState& yaw_motor =gimbal_slot_ != kNoSlot && state.joint_count > gimbal_slot_? state.joints[gimbal_slot_]: kNoMotor;
@@ -234,8 +270,27 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		head_valid = yaw_motor.valid && std::isfinite(yaw_motor.pos_rad);
 	}
 
-	/*---底盘不跟随云台：z 保持任务层输出（当前无自旋输入）---*/
+	/*---底盘跟随---*/
 	ChassisCommand chassis_cmd = targets_.chassis;
+	if (config_.follow.enabled) {
+		/*
+		 * Only the IMU cascade holds the head in the world frame; in encoder
+		 * mode the gimbal holds the joint angle itself, so rotating the chassis
+		 * would never reduce the error. Stay off until every feedback is fresh.
+		 */
+		const bool follow_ok = config_.gimbal.mode == GimbalMode::Cascade &&
+			yaw_motor.valid && state.imu.valid &&
+			std::isfinite(yaw_motor.pos_rad);
+		/* The head's absolute yaw rate: the gimbal rate loop's own target. */
+		const float head_rate =
+			targets_.gimbal.yaw * config_.gimbal.max_rate_rad_s;
+		const float wz = follow_.Update(chassis_.Heading(yaw_motor.pos_rad),
+						head_rate, follow_ok);
+		// 实车跟随方向与底盘 z 指令相反，统一转换反馈和前馈的符号。
+		chassis_cmd.z = config_.chassis.max_wz_rad_s > 0.0F
+			? std::clamp(-wz / config_.chassis.max_wz_rad_s, -1.0F, 1.0F)
+			: 0.0F;
+	}
 
 	/* ---轮速计算--- */
 	chassis_.Update(chassis_cmd, head_yaw, head_valid, state.dt_s, wheels_);

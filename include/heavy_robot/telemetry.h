@@ -32,10 +32,13 @@ public:
 		std::size_t slave_count = 0U;
 		SnapshotFn snapshot = nullptr;
 		/*
-		 * Optional pitch vision target sink for POST /api/vision. When null
-		 * the route reports 503; the dashboard only calls it on a button.
+		 * Optional absolute vision target sinks for POST /api/vision.
+		 * valid=false clears the takeover (vision hands the axis back to the
+		 * stick). When a requested axis has no sink the route reports 503.
 		 */
-		void (*vision_target)(void* context, float pitch_rad, bool valid) =
+		void (*vision_yaw)(void* context, float yaw_rad, bool valid) =
+			nullptr;
+		void (*vision_pitch)(void* context, float pitch_rad, bool valid) =
 			nullptr;
 		void* context = nullptr;
 	};
@@ -50,8 +53,10 @@ public:
 	 * GET /            dashboard
 	 * GET /api/state   one JSON snapshot
 	 * GET /api/events  server-sent events, one JSON snapshot per period
-	 * POST /api/vision?rad=<float>  set pitch vision target (if configured)
-	 * POST /api/vision?clear=1      clear pitch vision target
+	 * POST /api/vision?yaw=<rad>&pitch=<rad>
+	 *                  set the absolute vision target (either or both)
+	 * POST /api/vision?clear=1
+	 *                  clear vision takeover on both axes
 	 */
 	bool Start(const Config& config, std::string& error);
 	void Stop();
