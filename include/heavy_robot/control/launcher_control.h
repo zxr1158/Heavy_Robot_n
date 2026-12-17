@@ -32,11 +32,12 @@ public:
 	void Step(const RobotState& state, MotorOutput& out) override;
 
 	/*
-	 * Absolute vision interface. `pitch_rad` is the mechanism-angle target,
-	 * clamped to pitch.min_rad / pitch.max_rad. Call it whenever a new vision
-	 * sample arrives, from any thread. Call with valid=false (or stop
-	 * refreshing) to hand the pitch back to the left stick. Non-finite
-	 * targets are ignored as if valid were false.
+	 * Relative vision pitch increment: the module adds `pitch_rad` to the
+	 * current mechanism angle on each new sample and clamps the result to
+	 * [pitch.min_rad, pitch.max_rad]. Call it whenever a new vision sample
+	 * arrives, from any thread. Call with valid=false (or stop refreshing) to
+	 * hand the pitch back to the left stick. Non-finite values are ignored as
+	 * if valid were false.
 	 */
 	void SetVisionTarget(float pitch_rad, bool valid = true);
 	void ClearVisionTarget();

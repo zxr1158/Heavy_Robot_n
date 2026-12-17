@@ -17,15 +17,17 @@
 - `bullet_count`：当前 17 mm 允许发弹量，暂时保留，当前固定为 0
 - `enemy_color`：0 未知 / 1 红方 / 2 蓝方，暂时保留，当前固定为 0
 
-视觉 → 机器人（每次新目标发布一次，`VisionCommand`，绝对目标，28 字节）：
+视觉 → 机器人（每次新目标发布一次，`VisionCommand`，相对增量，28 字节）：
 
 - `mode`：0 不控制（交回遥控器），1 控制云台但不开火，2 控制云台且开火
   （驱动拨弹盘使能；模式随云台视觉超时一起失效）
-- `yaw`：yaw 绝对目标角（rad）。坐标系跟随云台当前模式：Encoder 模式下为 yaw
-  电机多圈角度（与 `yaw.pos_total_rad` 同坐标系）；Cascade 模式下为 IMU yaw
-  （`-pi..pi`）
-- `pitch`：pitch 绝对目标角（rad），机构角坐标系（pitch 编码器读数减去
-  `PitchConfig::offset_rad`）；机器人限幅到 `[min_rad, max_rad]`
+- `yaw`：yaw 相对增量（rad）。每个新序列按下发时刻的当前实测角应用一次
+  （当前角 + 增量），不在上一次目标上累加。坐标系跟随云台当前模式：Encoder
+  模式下为 yaw 电机多圈角度（与 `yaw.pos_total_rad` 同坐标系）；Cascade 模式下
+  为 IMU yaw（`-pi..pi`）
+- `pitch`：pitch 相对增量（rad），机构角坐标系（pitch 编码器读数减去
+  `PitchConfig::offset_rad`）；机器人把增量加在当前机构角上并限幅到
+  `[min_rad, max_rad]`
 - `yaw_vel` / `yaw_acc` / `pitch_vel` / `pitch_acc`：暂时忽略
 - 视觉端需持续刷新目标：机器人侧有超时（Gimbal / Pitch 默认 1.0 s），超时后
   对应轴以及 `mode` 的拨弹盘接管自动交回遥控器

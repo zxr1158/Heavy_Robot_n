@@ -109,7 +109,7 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 	float vision_target = 0.0F;
 	const bool vision = VisionActive(dt_s, new_sample, vision_target);
 	if (new_sample) {
-		vision_active_target_rad_ = vision_target;
+		vision_active_target_rad_ = position + vision_target;
 		vision_last_target_rad_ = vision_target;
 	}
 	if (!vision && vision_was_active_) {
@@ -198,7 +198,7 @@ bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
 	float vision_target = 0.0F;
 	const bool vision = VisionActive(dt_s, new_sample, vision_target);
 	if (new_sample) {
-		vision_active_target_rad_ = WrapRad(vision_target);
+		vision_active_target_rad_ = WrapRad(yaw + vision_target);
 		vision_last_target_rad_ = vision_target;
 	}
 	if (!vision && vision_was_active_) {

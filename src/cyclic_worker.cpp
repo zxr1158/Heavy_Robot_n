@@ -391,7 +391,7 @@ void CyclicWorker::Run()
 
 		/*
 		 * Feed a new vision sample to the controllers before they step. Each
-		 * published sample carries absolute yaw/pitch targets and the mode
+		 * published sample carries relative yaw/pitch increments and the mode
 		 * for the feed wheel. A stalled vision process lets the modules' own
 		 * timeout hand control back to the stick.
 		 */

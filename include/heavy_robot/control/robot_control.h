@@ -81,7 +81,7 @@ public:
 	bool GimbalVisionActive() const { return gimbal_.VisionActive(); }
 	float GimbalVisionTargetRad() const { return gimbal_.LastVisionTargetRad(); }
 
-	/* Absolute vision yaw target; see Gimbal::SetVisionTarget. */
+	/* Relative vision yaw increment; see Gimbal::SetVisionTarget. */
 	void SetVisionYawTarget(float yaw_rad, bool valid = true);
 	/*
 	 * Vision mode from the shared-memory command: 0 releases the feed wheel

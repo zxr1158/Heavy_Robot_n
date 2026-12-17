@@ -32,7 +32,7 @@ public:
 		std::size_t slave_count = 0U;
 		SnapshotFn snapshot = nullptr;
 		/*
-		 * Optional absolute vision target sinks for POST /api/vision.
+		 * Optional relative vision increment sinks for POST /api/vision.
 		 * valid=false clears the takeover (vision hands the axis back to the
 		 * stick). When a requested axis has no sink the route reports 503.
 		 */
@@ -54,7 +54,7 @@ public:
 	 * GET /api/state   one JSON snapshot
 	 * GET /api/events  server-sent events, one JSON snapshot per period
 	 * POST /api/vision?yaw=<rad>&pitch=<rad>
-	 *                  set the absolute vision target (either or both)
+	 *                  send relative yaw/pitch increments (either or both)
 	 * POST /api/vision?clear=1
 	 *                  clear vision takeover on both axes
 	 */

@@ -20,12 +20,13 @@
  * bounded number of times and return no sample for that cycle. Timestamps use
  * Linux CLOCK_MONOTONIC nanoseconds on the shared host.
  *
- * Angles are radians. VisionCommand carries absolute yaw/pitch targets; the
- * velocity and acceleration fields are ignored by the robot for now. Yaw uses
- * the frame of the active gimbal mode: the yaw motor's multi-turn angle
- * (JointState::pos_total_rad) in Encoder mode, or IMU yaw (-pi..pi) in Cascade
- * mode. Pitch uses the mechanism frame (pitch encoder minus
- * PitchConfig::offset_rad), clamped to [min_rad, max_rad] by the robot. mode
+ * Angles are radians. VisionCommand carries relative yaw/pitch increments
+ * applied to the current measured angle (current + delta) on each new sequence
+ * rather than accumulating onto previous targets; the velocity and acceleration
+ * fields are ignored by the robot for now. Yaw uses the active gimbal mode
+ * feedback (motor multi-turn angle in Encoder mode, or IMU yaw in Cascade
+ * mode). Pitch is applied to the current mechanism angle (pitch encoder minus
+ * PitchConfig::offset_rad) and clamped to [min_rad, max_rad] by the robot. mode
  * selects the vision takeover: 0 releases the gimbal and trigger, 1 controls
  * the gimbal without feeding, 2 controls the gimbal and enables the feed wheel.
  * The IMU quaternion is body-to-world (w, x, y, z).
@@ -50,14 +51,14 @@ struct RobotToVision {
 	std::uint8_t reserved = 0U;             /* pad, write zero */
 };
 
-/* Vision -> robot, absolute gimbal target per published sequence. */
+/* Vision -> robot, relative gimbal increments (applied to current angle) per published sequence. */
 struct VisionCommand {
 	std::uint8_t mode = 0U;     /* 0: release, 1: gimbal, 2: gimbal + feed */
 	std::uint8_t reserved[3] = {0U, 0U, 0U};
-	float yaw = 0.0F;           /* absolute yaw target (rad) */
+	float yaw = 0.0F;           /* relative yaw increment (rad) */
 	float yaw_vel = 0.0F;       /* ignored for now (rad/s) */
 	float yaw_acc = 0.0F;       /* ignored for now (rad/s^2) */
-	float pitch = 0.0F;         /* absolute pitch target (rad, mechanism frame) */
+	float pitch = 0.0F;         /* relative pitch increment (rad) */
 	float pitch_vel = 0.0F;     /* ignored for now (rad/s) */
 	float pitch_acc = 0.0F;     /* ignored for now (rad/s^2) */
 };

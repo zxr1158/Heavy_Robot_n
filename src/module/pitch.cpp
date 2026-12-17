@@ -136,7 +136,7 @@ bool Pitch:: Update(float stick, const JointState& motor, float dt_s,float& torq
 	if (vision_active)
 	{
 		if (new_sample) {
-			target_rad_ = ClampAngle(vision_target);
+			target_rad_ = ClampAngle(mech_rad + vision_target);
 		}
 		target = target_rad_;
 	}

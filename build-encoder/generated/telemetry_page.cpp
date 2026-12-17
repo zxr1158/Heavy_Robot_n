@@ -301,7 +301,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 18px 22px 40px; }
       <button id="vision-stop" type="button">停止 / 交还摇杆</button>
       <span class="scope-error" id="vision-error" role="status"></span>
     </div>
-    <div class="hint">模拟绝对目标视觉输入：每次发送把 yaw / pitch 目标角直接下发，覆盖上一次目标；“持续发送”每 50 ms 刷新一次目标以保持接管。停止刷新后超时自动交还摇杆（默认 1 s）。也可直接 POST /api/vision?yaw=&lt;rad&gt;&amp;pitch=&lt;rad&gt; 或 clear=1。</div>
+    <div class="hint">模拟视觉相对增量输入：每次发送把 yaw / pitch 增量加到当前实测角度上（不累加上一次目标）；“持续发送”每 50 ms 刷新一次以保持接管。停止刷新后超时自动交还摇杆（默认 1 s）。也可直接 POST /api/vision?yaw=&lt;rad&gt;&amp;pitch=&lt;rad&gt; 或 clear=1。</div>
   </section>
   <section class="card scope" id="trends" aria-labelledby="scope-title">
     <div class="scope-heading">

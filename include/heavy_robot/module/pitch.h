@@ -59,10 +59,10 @@ public:
 	bool Armed() const { return armed_; }
 
 	/*
-	 * Absolute pitch target in the mechanism frame (encoder minus offset_rad),
-	 * clamped to [min_rad, max_rad]. Call it whenever a new vision sample
-	 * arrives; the latest target replaces any earlier one. May be called from
-	 * another thread. valid=false (or a non-finite target) clears the vision
+	 * Relative pitch increment in the mechanism frame (encoder minus
+	 * offset_rad); the control loop adds it to the measured angle on each new
+	 * sample and clamps the result to [min_rad, max_rad]. May be called from
+	 * another thread. valid=false (or a non-finite value) clears the vision
 	 * takeover.
 	 */
 	void SetVisionTarget(float pitch_target_rad, bool valid = true);

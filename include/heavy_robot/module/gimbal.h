@@ -69,13 +69,14 @@ public:
 		    const ImuState& imu, float dt_s, float& torque_nm);
 
 	/*
-	 * Absolute yaw target in radians, in the frame the active mode holds:
+	 * Relative yaw increment in radians, in the frame the active mode holds:
 	 * Encoder mode uses the yaw motor's multi-turn angle (JointState::
 	 * pos_total_rad), Cascade mode uses the IMU yaw (-pi..pi). Call it
-	 * whenever a new vision sample arrives; the latest target replaces any
-	 * earlier one. Stop refreshing to let the stick take over after
-	 * vision_timeout_s. valid=false (or a non-finite target) clears the
-	 * vision takeover.
+	 * whenever a new vision sample arrives; the control loop applies it to
+	 * the measured angle at that moment (current + delta) instead of
+	 * accumulating previous targets. Stop refreshing to let the stick take
+	 * over after vision_timeout_s. valid=false (or a non-finite value)
+	 * clears the vision takeover.
 	 */
 	void SetVisionTarget(float yaw_target_rad, bool valid = true);
 

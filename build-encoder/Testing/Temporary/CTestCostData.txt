@@ -1,3 +1,3 @@
-imu_test 6 0.000556784
-gantry_test 6 0.000353906
+imu_test 28 0.000124638
+gantry_test 23 9.69343e-05
 ---

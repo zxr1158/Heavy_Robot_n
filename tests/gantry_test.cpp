@@ -806,9 +806,10 @@ void CheckYawFeedbackSigns()
 void CheckVisionTargets()
 {
 	/*
-	 * Vision publishes absolute targets: every new sample replaces the
-	 * target, the extra derivative fields are ignored, and a timeout hands
-	 * the axis back to the stick.
+	 * Vision publishes relative increments applied to the current measured
+	 * angle: every new sample sets target = current + delta without
+	 * accumulating onto previous targets, the extra derivative fields are
+	 * ignored, and a timeout hands the axis back to the stick.
 	 */
 	Gimbal gimbal;
 	GimbalConfig gimbal_config;
@@ -828,22 +829,22 @@ void CheckVisionTargets()
 	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
 	      gimbal.VisionActive() &&
 	      std::fabs(gimbal.TargetRad() - 0.2F) < 1e-4F,
-	      "absolute yaw target must be tracked");
+	      "relative yaw increment from 0 must set target to 0.2");
 	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
 	      std::fabs(gimbal.TargetRad() - 0.2F) < 1e-4F,
 	      "a consumed vision target must persist");
 
-	/* The latest target replaces earlier ones instead of accumulating. */
+	/* The latest increment replaces earlier ones instead of accumulating. */
 	gimbal.SetVisionTarget(0.05F, true);
 	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
 	      std::fabs(gimbal.TargetRad() - 0.05F) < 1e-4F,
-	      "latest yaw target must replace the previous target");
+	      "latest yaw increment must replace the previous target");
 	gimbal.SetVisionTarget(0.03F, true);
 	gimbal.SetVisionTarget(0.02F, true);
 	imu.yaw_rad = 0.1F;
 	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
-	      std::fabs(gimbal.TargetRad() - 0.02F) < 1e-4F,
-	      "targets published between cycles must not accumulate");
+	      std::fabs(gimbal.TargetRad() - 0.12F) < 1e-4F,
+	      "increments published between cycles must apply to current yaw without accumulating");
 
 	for (int i = 0; i < 60; ++i) {
 		gimbal.Update({}, motor, imu, kDt, torque);
@@ -858,8 +859,8 @@ void CheckVisionTargets()
 	imu.yaw_rad = 0.4F;
 	gimbal.SetVisionTarget(-0.3F, true);
 	Check(gimbal.Update({}, motor, imu, kDt, torque) &&
-	      std::fabs(gimbal.TargetRad() + 0.3F) < 1e-4F,
-	      "absolute yoke target must not depend on the current heading");
+	      std::fabs(gimbal.TargetRad() - 0.1F) < 1e-4F,
+	      "relative yaw increment must apply to the current heading");
 	gimbal.SetVisionTarget(0.0F, false);
 	gimbal.Update({}, motor, imu, kDt, torque);
 	Check(!gimbal.VisionActive(),
@@ -871,7 +872,7 @@ void CheckVisionTargets()
 	pitch.Configure(pitch_config);
 	JointState pitch_motor{};
 	pitch_motor.valid = true;
-	pitch_motor.pos_total_rad = pitch_config.offset_rad; /* mech angle 0 */
+	pitch_motor.pos_total_rad = pitch_config.offset_rad + 0.1F; /* mech angle 0.1 */
 	float pitch_torque = 0.0F;
 	Check(pitch.Update(0.0F, pitch_motor, kDt, pitch_torque) &&
 	      pitch.Armed(),
@@ -880,8 +881,8 @@ void CheckVisionTargets()
 	pitch.SetVisionTarget(0.05F, true);
 	Check(pitch.Update(0.0F, pitch_motor, kDt, pitch_torque) &&
 	      pitch.VisionActive() &&
-	      std::fabs(pitch.TargetRad() - 0.05F) < 1e-4F,
-	      "latest pitch target must replace earlier targets");
+	      std::fabs(pitch.TargetRad() - 0.15F) < 1e-4F,
+	      "latest pitch increment must apply to current mechanism angle");
 	pitch.SetVisionTarget(1.0F, true);
 	pitch.Update(0.0F, pitch_motor, kDt, pitch_torque);
 	Check(std::fabs(pitch.TargetRad() - pitch_config.max_rad) < 1e-5F,
@@ -939,6 +940,77 @@ void CheckVisionFeedMode()
 	}
 	Check(output.command[1] == 0.0F && !control.TriggerActive(),
 	      "vision feed takeover must expire after the timeout");
+}
+
+void CheckTriggerFillDetect()
+{
+	TriggerConfig config;
+	config.fill_torque_nm = 2.0F;
+	config.hold_torque_nm = 1.0F;
+	Trigger trigger;
+	trigger.Configure(config);
+	JointState motor{};
+	motor.valid = true;
+	motor.vel_rad_s = 1.0F; /* still moving: not full yet */
+	const float dt = 0.01F;
+	float torque = 0.0F;
+	Check(trigger.Update(true, motor, dt, torque) &&
+	      std::fabs(torque - config.fill_torque_nm) < 1e-5F,
+	      "fill detection must push at fill_torque while the wheel moves");
+	motor.vel_rad_s = config.max_speed_rad_s + 1.0F;
+	Check(!trigger.Update(true, motor, dt, torque) && torque == 0.0F,
+	      "trigger must cut torque above the speed cap");
+
+	motor.vel_rad_s = 0.05F; /* near stationary */
+	for (int i = 0; i < 29; ++i) {
+		Check(trigger.Update(true, motor, dt, torque) &&
+		      std::fabs(torque - config.fill_torque_nm) < 1e-5F,
+		      "fill detection must stay at fill_torque before 0.3 s");
+	}
+	int detect_steps = 29;
+	bool fired = false;
+	for (int i = 0; i < 5; ++i) {
+		trigger.Update(true, motor, dt, torque);
+		++detect_steps;
+		if (std::fabs(torque - config.torque_nm) < 1e-5F) {
+			fired = true;
+			break;
+		}
+	}
+	Check(fired && std::fabs(static_cast<float>(detect_steps) * dt -
+				 config.fill_detect_s) <= 0.02F,
+	      "low speed for 0.3 s must fire immediately at 9 N*m");
+
+	bool fed = true;
+	int feed_steps = 0;
+	for (; feed_steps < 100; ++feed_steps) {
+		trigger.Update(true, motor, dt, torque);
+		if (std::fabs(torque - config.hold_torque_nm) < 1e-5F) {
+			fed = false;
+			break;
+		}
+	}
+	Check(!fed && std::fabs(static_cast<float>(feed_steps) * dt -
+				config.feed_duration_s) <= 0.02F,
+	      "9 N*m feed must last feed_duration then drop to hold torque");
+
+	int tail_steps = 0;
+	bool restarted = false;
+	for (; tail_steps < 600; ++tail_steps) {
+		Check(trigger.Update(true, motor, dt, torque),
+		      "hold and feed interval must stay driven");
+		if (std::fabs(torque - config.fill_torque_nm) < 1e-5F) {
+			++tail_steps;
+			restarted = true;
+			break;
+		}
+		Check(std::fabs(torque - config.hold_torque_nm) < 1e-5F,
+		      "hold and feed interval must keep hold_torque (no unloading)");
+	}
+	Check(restarted &&
+	      std::fabs(static_cast<float>(tail_steps) * dt -
+			(config.hold_duration_s + config.feed_interval_s)) <= 0.04F,
+	      "hold and 2 s feed interval must keep hold_torque then restart detection");
 }
 
 void CheckChassisFollow()
@@ -1194,6 +1266,7 @@ int main()
 	CheckYawFeedbackSigns();
 	CheckVisionTargets();
 	CheckVisionFeedMode();
+	CheckTriggerFillDetect();
 	CheckChassisFollow();
 	CheckRemoteDisable();
 	CheckInhibitedCanOutput();
