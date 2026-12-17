@@ -584,6 +584,8 @@ void CyclicWorker::Run()
 					debug.target_rad = robot->GimbalTargetRad();
 					debug.vision_active =
 						robot->GimbalVisionActive();
+					debug.vision_mode =
+						robot->VisionModeValue();
 					debug.vision_target_rad =
 						robot->GimbalVisionTargetRad();
 				} else if (launcher != nullptr) {

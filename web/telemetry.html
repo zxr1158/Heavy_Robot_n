@@ -368,6 +368,9 @@ const AL_STATES = {
   8: { label: "OP", cls: "good", icon: "&#10003;" }
 };
 const SWITCHES = { 0: "N/A", 1: "UP", 2: "DOWN", 3: "MIDDLE" };
+const VISION_MODES = {
+  "-1": "无视觉/超时", 0: "0 泄力", 1: "1 力矩保持", 2: "2 开火"
+};
 const cards = new Map();
 let last = null;
 let lastAt = 0;
@@ -492,6 +495,8 @@ function buildAux(card, index, blocks, control) {
       '<span class="v"><b data-f="target-rad">—</b><i>rad</i></span></div>' +
       '<div class="stat"><span class="k">最近视觉目标</span>' +
       '<span class="v"><b data-f="vision-target">—</b><i>rad</i></span></div>' +
+      '<div class="stat"><span class="k">视觉拨弹模式</span>' +
+      '<span class="v"><b data-f="vision-mode">—</b></span></div>' +
       "</div></div>";
   }
   card.auxEl.innerHTML = html;
@@ -682,6 +687,9 @@ function renderSlave(index, slave, cycleUs) {
   if (ctl && ctl.target_rad !== undefined) {
     setField(card.auxEl, "target-rad", fmt(ctl.target_rad, 3));
     setField(card.auxEl, "vision-target", fmt(ctl.vision_target_rad, 4));
+    setField(card.auxEl, "vision-mode",
+      ctl.vision_mode === undefined ? "—"
+        : (VISION_MODES[String(ctl.vision_mode)] || String(ctl.vision_mode)));
     const state = card.auxEl.querySelector('[data-f="vision-state"]');
     if (state) {
       state.textContent = ctl.vision_active ? "vision active" : "stick";
@@ -739,7 +747,8 @@ const BLOCK_FIELDS = {
 };
 const CONTROL_FIELDS = {
   wheel_rpm: ["目标轮速", "rad/s"], wheel_current: ["轮电流", "A"], gimbal_torque: ["云台力矩", "N·m"],
-  vision_active: ["视觉接管"], target_rad: ["控制目标", "rad"], vision_target_rad: ["视觉目标", "rad"]
+  vision_active: ["视觉接管"], vision_mode: ["视觉模式"],
+  target_rad: ["控制目标", "rad"], vision_target_rad: ["视觉目标", "rad"]
 };
 const scope = {
   channels: new Map(), selected: new Set(), manual: new Map(),

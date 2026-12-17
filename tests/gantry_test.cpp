@@ -895,6 +895,11 @@ void CheckVisionFeedMode()
 	config.gantry.enabled = false;
 	config.gimbal.mode = GimbalMode::Off;
 	config.gimbal.vision_timeout_s = 0.5F;
+	config.trigger.fill_torque_nm = 2.0F;
+	config.trigger.hold_torque_nm = 1.0F;
+	config.trigger.torque_nm = 10.0F;
+	/* 测试中拨盘位置不变，靠超时结束位置环发射，缩短周期测试时间。 */
+	config.trigger.fire_timeout_s = 0.05F;
 	RobotControl control(config, kBoard1MotorRoles, kBoard1MotorRoleCount);
 	RobotState robot{};
 	robot.operational = robot.link_up = robot.robot_enabled = true;
@@ -918,28 +923,154 @@ void CheckVisionFeedMode()
 	Check(output.command[1] != 0.0F && control.TriggerActive(),
 	      "remote switch must run the feed wheel");
 
+	/* mode 1 holds torque and overrides the pressed remote switch. */
 	control.SetVisionMode(1U);
 	step();
-	Check(output.command[1] == 0.0F && !control.TriggerActive(),
-	      "vision mode 1 must disable feeding");
+	Check(std::fabs(output.command[1] - config.trigger.hold_torque_nm) < 1e-5F &&
+	      control.TriggerActive(),
+	      "vision mode 1 must hold hold_torque");
 
+	/*
+	 * mode 2 first shot waits one full configured wait phase
+	 * (hold + interval + fill detect) before the position loop starts.
+	 */
+	const float expected_first =
+		config.trigger.hold_duration_s + config.trigger.feed_interval_s +
+		config.trigger.fill_detect_s;
+	const float expected_period =
+		config.trigger.fire_timeout_s + expected_first;
+	const auto is_feed_torque = [&](float torque) {
+		return torque > config.trigger.fill_torque_nm &&
+		       torque <= config.trigger.torque_nm;
+	};
 	control.SetVisionMode(2U);
 	robot.remote.left_switch = 0U;
 	step();
-	Check(output.command[1] != 0.0F && control.TriggerActive(),
-	      "vision mode 2 must enable feeding");
+	Check(std::fabs(output.command[1] - config.trigger.hold_torque_nm) < 1e-5F &&
+	      control.TriggerActive(),
+	      "vision mode 2 must wait in hold before the first shot");
+	bool fired = false;
+	int first_steps = 1;
+	for (int i = 0; i < 400; ++i) {
+		control.SetVisionMode(2U);
+		step();
+		++first_steps;
+		if (is_feed_torque(output.command[1])) {
+			fired = true;
+			break;
+		}
+	}
+	Check(fired &&
+	      std::fabs(static_cast<float>(first_steps) * kDt - expected_first) <= 0.05F,
+	      "vision mode 2 must fire the first shot one full wait after 1→2");
 
+	/* Holding mode 2 repeats after feed timeout + hold + interval + fill detect. */
+	bool back_to_hold = false;
+	bool retriggered = false;
+	int period_steps = 0;
+	for (int i = 0; i < 400; ++i) {
+		control.SetVisionMode(2U);
+		step();
+		++period_steps;
+		if (std::fabs(output.command[1] - config.trigger.hold_torque_nm) < 1e-5F) {
+			back_to_hold = true;
+		}
+		if (back_to_hold && is_feed_torque(output.command[1])) {
+			retriggered = true;
+			break;
+		}
+	}
+	Check(back_to_hold && retriggered &&
+	      std::fabs(static_cast<float>(period_steps) * kDt - expected_period) <= 0.05F,
+	      "held vision mode 2 must repeat at the configured period");
+
+	/* mode 1 期间已开始的发射会完成，之后共享周期不执行开火。 */
+	control.SetVisionMode(1U);
+	step();
+	Check(control.TriggerActive() &&
+	      output.command[1] > config.trigger.hold_torque_nm,
+	      "vision mode 1 during active feed must finish the shot");
+	bool saw_hold = false;
+	for (int i = 0; i < 300; ++i) {
+		control.SetVisionMode(1U);
+		step();
+		if (std::fabs(output.command[1] - config.trigger.hold_torque_nm) < 1e-5F) {
+			saw_hold = true;
+		}
+		if (saw_hold) {
+			Check(std::fabs(output.command[1] - config.trigger.hold_torque_nm) < 1e-5F,
+			      "vision mode 1 must hold and skip firing at cycle end");
+		}
+	}
+	Check(saw_hold, "vision mode 1 must return to hold after active feed");
+
+	/* Fresh mode 0 cuts torque even while the remote switch is pressed. */
+	robot.remote.left_switch = 1U;
 	control.SetVisionMode(0U);
 	step();
 	Check(output.command[1] == 0.0F && !control.TriggerActive(),
-	      "vision mode 0 must hand the feed wheel back to the remote");
+	      "vision mode 0 must cut feed torque");
 
-	control.SetVisionMode(2U);
-	for (int i = 0; i < 60; ++i) {
+	/* Once vision stops updating, the remote switch takes over again. */
+	control.SetVisionMode(1U);
+	step();
+	for (int i = 0; i < 55; ++i) {
 		step();
 	}
-	Check(output.command[1] == 0.0F && !control.TriggerActive(),
-	      "vision feed takeover must expire after the timeout");
+	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
+	      control.TriggerActive(),
+	      "remote switch must take over after vision mode expires");
+}
+
+void CheckVisionSharedWaitCycle()
+{
+	TriggerConfig config;
+	config.fill_torque_nm = 3.0F;
+	config.hold_torque_nm = 1.0F;
+	config.torque_nm = 10.0F;
+	config.fill_speed_rad_s = 0.1F;
+	config.fill_detect_s = 0.1F;
+	config.hold_duration_s = 0.1F;
+	config.feed_interval_s = 0.1F;
+	Trigger trigger;
+	trigger.Configure(config);
+	JointState motor{};
+	motor.valid = true;
+	motor.vel_rad_s = 0.0F;
+	motor.pos_total_rad = 0.0F;
+	const float dt = 0.01F;
+	float torque = 0.0F;
+	const auto is_fire_torque = [&](float t) {
+		return t > config.fill_torque_nm && t <= config.torque_nm;
+	};
+
+	/* mode 1 连续跑多个共享等待周期：始终保持力矩，不执行开火。 */
+	for (int i = 0; i < 100; ++i) {
+		Check(trigger.UpdateVision(1U, motor, dt, torque) &&
+		      std::fabs(torque - config.hold_torque_nm) < 1e-5F,
+		      "mode 1 must hold through shared wait cycles without firing");
+	}
+
+	/* 1→2 不重置等待周期：周期末尾切到 2 时在剩余填满检测后立即开火。 */
+	trigger.UpdateVision(0U, motor, dt, torque);
+	for (int i = 0; i < 25; ++i) {
+		Check(trigger.UpdateVision(1U, motor, dt, torque) &&
+		      std::fabs(torque - config.hold_torque_nm) < 1e-5F,
+		      "mode 1 must advance the shared wait cycle");
+	}
+	bool fired = false;
+	int steps = 0;
+	for (int i = 0; i < 20; ++i) {
+		Check(trigger.UpdateVision(2U, motor, dt, torque),
+		      "mode 2 must stay driven while waiting for cycle end");
+		++steps;
+		if (is_fire_torque(torque)) {
+			fired = true;
+			break;
+		}
+	}
+	Check(fired && steps <= 12,
+	      "mode 1→2 must fire at the next shared cycle end without restarting the wait");
 }
 
 void CheckTriggerFillDetect()
@@ -962,37 +1093,59 @@ void CheckTriggerFillDetect()
 	      "trigger must cut torque above the speed cap");
 
 	motor.vel_rad_s = 0.05F; /* near stationary */
-	for (int i = 0; i < 29; ++i) {
+	const int fill_steps =
+		static_cast<int>(config.fill_detect_s / dt + 0.5F);
+	for (int i = 0; i < fill_steps - 1; ++i) {
 		Check(trigger.Update(true, motor, dt, torque) &&
 		      std::fabs(torque - config.fill_torque_nm) < 1e-5F,
-		      "fill detection must stay at fill_torque before 0.3 s");
+		      "fill detection must stay at fill_torque before fill_detect_s");
 	}
-	int detect_steps = 29;
+	int detect_steps = fill_steps - 1;
 	bool fired = false;
 	for (int i = 0; i < 5; ++i) {
-		trigger.Update(true, motor, dt, torque);
+		const bool driven = trigger.Update(true, motor, dt, torque);
 		++detect_steps;
-		if (std::fabs(torque - config.torque_nm) < 1e-5F) {
+		if (driven && torque > config.fill_torque_nm &&
+		    torque <= config.torque_nm) {
 			fired = true;
 			break;
 		}
 	}
 	Check(fired && std::fabs(static_cast<float>(detect_steps) * dt -
 				 config.fill_detect_s) <= 0.02F,
-	      "low speed for 0.3 s must fire immediately at 9 N*m");
+	      "low speed for fill_detect_s must start the position-loop fire");
+	Check(torque > 0.0F &&
+	      std::fabs(torque) <= config.torque_nm + 1e-4F,
+	      "position loop must drive toward +fire_angle within torque limit");
 
-	bool fed = true;
-	int feed_steps = 0;
-	for (; feed_steps < 100; ++feed_steps) {
-		trigger.Update(true, motor, dt, torque);
-		if (std::fabs(torque - config.hold_torque_nm) < 1e-5F) {
-			fed = false;
-			break;
-		}
-	}
-	Check(!fed && std::fabs(static_cast<float>(feed_steps) * dt -
-				config.feed_duration_s) <= 0.02F,
-	      "9 N*m feed must last feed_duration then drop to hold torque");
+	/* 发射阶段不切断速度纠察：弹链反向超速时闭环仍输出正向力矩。 */
+	motor.vel_rad_s = -(config.max_speed_rad_s + 2.0F);
+	motor.pos_total_rad = 0.2F;
+	Check(trigger.Update(true, motor, dt, torque) &&
+	      torque > 0.0F &&
+	      torque <= config.torque_nm + 1e-4F,
+	      "feed position loop must stay active above the speed cap");
+
+	/* 闭环输出限幅在 fire_min_torque_nm ~ torque_nm。 */
+	motor.vel_rad_s = 0.0F;
+	motor.pos_total_rad = config.fire_angle_rad + 0.5F;
+	Check(trigger.Update(true, motor, dt, torque) &&
+	      std::fabs(torque - config.fire_min_torque_nm) < 1e-5F,
+	      "position loop must clamp reverse torque to fire_min_torque_nm");
+
+	/* 到位容差内结束发射并进入保持。 */
+	motor.vel_rad_s = 0.0F;
+	motor.pos_total_rad =
+		config.fire_angle_rad - config.fire_tolerance_rad * 0.5F;
+	Check(trigger.Update(true, motor, dt, torque) &&
+	      std::fabs(torque - config.hold_torque_nm) < 1e-5F,
+	      "reaching fire_angle must complete firing and enter hold");
+
+	/* 发射结束后恢复速度纠察。 */
+	motor.vel_rad_s = config.max_speed_rad_s + 2.0F;
+	Check(!trigger.Update(true, motor, dt, torque) && torque == 0.0F,
+	      "hold phase must cut torque above the speed cap");
+	motor.vel_rad_s = 0.05F;
 
 	int tail_steps = 0;
 	bool restarted = false;
@@ -1011,6 +1164,58 @@ void CheckTriggerFillDetect()
 	      std::fabs(static_cast<float>(tail_steps) * dt -
 			(config.hold_duration_s + config.feed_interval_s)) <= 0.04F,
 	      "hold and 2 s feed interval must keep hold_torque then restart detection");
+
+	/* 位置环超时保护：电机堵转时也必须退出 Feed 进入保持。 */
+	{
+		TriggerConfig timeout_config = config;
+		timeout_config.fire_timeout_s = 0.2F;
+		Trigger timeout_trigger;
+		timeout_trigger.Configure(timeout_config);
+		JointState stalled{};
+		stalled.valid = true;
+		stalled.vel_rad_s = 0.0F;
+		float tq = 0.0F;
+		int steps = 0;
+		bool reached_hold = false;
+		for (; steps < 80; ++steps) {
+			timeout_trigger.Update(true, stalled, dt, tq);
+			if (std::fabs(tq - timeout_config.hold_torque_nm) < 1e-5F) {
+				reached_hold = true;
+				break;
+			}
+		}
+		Check(reached_hold &&
+		      std::fabs(static_cast<float>(steps + 1) * dt -
+				(timeout_config.fill_detect_s +
+				 timeout_config.fire_timeout_s)) <= 0.04F,
+		      "fire position loop timeout must end Feed and enter hold");
+	}
+
+	/* 目标角度相对填满位置，使用多圈位置 pos_total_rad。 */
+	{
+		Trigger multi_turn;
+		multi_turn.Configure(config);
+		JointState wheel{};
+		wheel.valid = true;
+		wheel.vel_rad_s = 0.0F;
+		wheel.pos_total_rad = 6.0F;
+		float tq = 0.0F;
+		bool started = false;
+		for (int i = 0; i < 80; ++i) {
+			multi_turn.Update(true, wheel, dt, tq);
+			if (tq > config.fill_torque_nm) {
+				started = true;
+				break;
+			}
+		}
+		Check(started, "multi-turn fill detection must start fire");
+		wheel.pos_total_rad =
+			6.0F + config.fire_angle_rad -
+			config.fire_tolerance_rad * 0.5F;
+		Check(multi_turn.Update(true, wheel, dt, tq) &&
+		      std::fabs(tq - config.hold_torque_nm) < 1e-5F,
+		      "fire target must be start + fire_angle on pos_total_rad");
+	}
 }
 
 void CheckChassisFollow()
@@ -1266,6 +1471,7 @@ int main()
 	CheckYawFeedbackSigns();
 	CheckVisionTargets();
 	CheckVisionFeedMode();
+	CheckVisionSharedWaitCycle();
 	CheckTriggerFillDetect();
 	CheckChassisFollow();
 	CheckRemoteDisable();

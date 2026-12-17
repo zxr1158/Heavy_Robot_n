@@ -98,7 +98,7 @@ void RobotControl::SetVisionMode(std::uint8_t mode)
 	vision_mode_seq_.fetch_add(1U, std::memory_order_release);
 }
 
-std::uint8_t RobotControl::VisionMode(float dt_s)
+std::int8_t RobotControl::VisionMode(float dt_s)
 {
 	const std::uint32_t seq =
 		vision_mode_seq_.load(std::memory_order_acquire);
@@ -107,14 +107,17 @@ std::uint8_t RobotControl::VisionMode(float dt_s)
 		vision_mode_age_s_ = 0.0F;
 		vision_mode_active_ = requested_vision_mode_.load(
 			std::memory_order_relaxed);
+		vision_mode_fresh_ = true;
 	} else {
 		vision_mode_age_s_ += dt_s;
 	}
 	const float timeout = config_.gimbal.vision_timeout_s;
 	if (!(timeout > 0.0F) || vision_mode_age_s_ > timeout) {
 		vision_mode_active_ = 0U;
+		vision_mode_fresh_ = false;
 	}
-	return vision_mode_active_;
+	return vision_mode_fresh_
+		? static_cast<std::int8_t>(vision_mode_active_) : -1;
 }
 
 void RobotControl::Reset()
@@ -139,6 +142,8 @@ void RobotControl::ResetMotion()
 	vision_mode_seq_seen_ = vision_mode_seq_.load(std::memory_order_acquire);
 	vision_mode_age_s_ = 0.0F;
 	vision_mode_active_ = 0U;
+	vision_mode_fresh_ = false;
+	vision_mode_ = -1;
 }
 
 bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
@@ -225,6 +230,7 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 void RobotControl::Step(const RobotState& state, MotorOutput& out)
 {
 	trigger_active_ = false;
+	vision_mode_ = -1;
 	const bool stairs_own_output = StepStairs(state, out);
 	if (stairs_own_output && state.control_on && state.dt_s > 0.0F &&
 	    !state.remote.stop && gantry_.Status().fault == GantryFault::None) {
@@ -254,12 +260,8 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		return;
 	}
 	/* Vision mode overrides the feed wheel while it is fresh. */
-	const std::uint8_t vision_mode = VisionMode(state.dt_s);
-	if (vision_mode == 1U) {
-		targets_.trigger = false;
-	} else if (vision_mode == 2U) {
-		targets_.trigger = true;
-	}
+	const std::int8_t vision_mode = VisionMode(state.dt_s);
+	vision_mode_ = vision_mode;
     /*--拿到YAW角度的偏置--*/
 	const JointState& yaw_motor =gimbal_slot_ != kNoSlot && state.joint_count > gimbal_slot_? state.joints[gimbal_slot_]: kNoMotor;
 	float head_yaw = 0.0F;
@@ -325,7 +327,12 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
     {
 		const JointState& feed =state.joint_count > trigger_slot_? state.joints[trigger_slot_]: kNoMotor;
 		float trigger_torque = 0.0F;
-		if (trigger_.Update(targets_.trigger, feed, state.dt_s, trigger_torque))
+		const bool driven = vision_mode >= 0
+			? trigger_.UpdateVision(static_cast<std::uint8_t>(vision_mode),
+						feed, state.dt_s, trigger_torque)
+			: trigger_.Update(targets_.trigger, feed, state.dt_s,
+					  trigger_torque);
+		if (driven)
 	    {
 			out.command[trigger_slot_] = trigger_torque;
 			trigger_active_ = true;

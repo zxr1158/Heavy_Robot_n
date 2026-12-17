@@ -78,22 +78,28 @@ public:
 	float GimbalTorque() const { return gimbal_torque_; }
 	bool TriggerActive() const { return trigger_active_; }
 	float GimbalTargetRad() const { return gimbal_.TargetRad(); }
+	/* Last fresh vision mode (0..2) applied this cycle, or -1 when stale. */
+	std::int8_t VisionModeValue() const { return vision_mode_; }
 	bool GimbalVisionActive() const { return gimbal_.VisionActive(); }
 	float GimbalVisionTargetRad() const { return gimbal_.LastVisionTargetRad(); }
 
 	/* Relative vision yaw increment; see Gimbal::SetVisionTarget. */
 	void SetVisionYawTarget(float yaw_rad, bool valid = true);
 	/*
-	 * Vision mode from the shared-memory command: 0 releases the feed wheel
-	 * to the remote, 1 disables feeding, 2 enables feeding. Expires with the
-	 * gimbal vision timeout. Safe to call from another thread.
+	 * Vision mode from the shared-memory command: 0 cuts feed torque (泄力),
+	 * 1 holds hold_torque_nm, 2 fires. Modes 1 and 2 share one wait cycle
+	 * (hold → interval → fill detect); at the cycle end the feed wheel fires
+	 * only if the current mode is 2, and skips firing when it is 1. Expires
+	 * with the gimbal vision timeout, after which the remote handle takes
+	 * over the feed wheel again. Safe to call from another thread.
 	 */
 	void SetVisionMode(std::uint8_t mode);
 
 private:
 	void ResetMotion();
 	bool StepStairs(const RobotState& state, MotorOutput& out);
-	std::uint8_t VisionMode(float dt_s);
+	/* Fresh vision mode 0..2, or -1 when vision has no fresh command. */
+	std::int8_t VisionMode(float dt_s);
 	bool next_stair_up_ = true;
 	bool stair_active_ = false;
 	bool switch_released_ = false;
@@ -124,6 +130,8 @@ private:
 	std::uint32_t vision_mode_seq_seen_ = 0U;
 	float vision_mode_age_s_ = 0.0F;
 	std::uint8_t vision_mode_active_ = 0U;
+	bool vision_mode_fresh_ = false;
+	std::int8_t vision_mode_ = -1;
 };
 
 } // namespace hr

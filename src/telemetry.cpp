@@ -571,7 +571,7 @@ std::string TelemetryServer::BuildJson(
 			"\"armed\":%u,\"operational\":%u,\"link_up\":%u,"
 			"\"robot_enabled\":%u,\"remote_valid\":%u,"
 			"\"left_switch\":%u,\"gimbal_torque\":%.6g,"
-			"\"vision_active\":%u,\"target_rad\":%.6g,"
+			"\"vision_active\":%u,\"vision_mode\":%d,\"target_rad\":%.6g,"
 			"\"vision_target_rad\":%.6g,"
 			"\"wheel_rpm\":[%.6g,%.6g,%.6g,%.6g],"
 			"\"wheel_current\":[%.6g,%.6g,%.6g,%.6g]}",
@@ -585,6 +585,7 @@ std::string TelemetryServer::BuildJson(
 			state.control.left_switch,
 			FiniteOrZero(state.control.gimbal_torque_nm),
 			state.control.vision_active ? 1U : 0U,
+			static_cast<int>(state.control.vision_mode),
 			FiniteOrZero(state.control.target_rad),
 			FiniteOrZero(state.control.vision_target_rad),
 			FiniteOrZero(state.control.wheel_rpm[0]),
