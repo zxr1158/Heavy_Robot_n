@@ -23,8 +23,23 @@ void Gimbal::Configure(const GimbalConfig& config)
 	config_ = config;
 	config_.vision_timeout_s =
 		FiniteOr(std::fabs(config_.vision_timeout_s), 0.0F);
+	config_.friction_torque_nm =
+		FiniteOr(std::fabs(config_.friction_torque_nm), 0.0F);
+	config_.friction_rate_rad_s =
+		FiniteOr(std::fabs(config_.friction_rate_rad_s), 0.0F);
 	rate_pid_.Configure(config_.rate_gains, config_.max_torque_nm,config_.rate_integral_nm);
 	Stop();
+}
+
+float Gimbal::FrictionFeedforward(float rate_target) const
+{
+	if (!(config_.friction_torque_nm > 0.0F) ||
+	    !(config_.friction_rate_rad_s > 0.0F) ||
+	    !std::isfinite(rate_target) || rate_target == 0.0F) {
+		return 0.0F;
+	}
+	return config_.friction_torque_nm *
+	       std::tanh(rate_target / config_.friction_rate_rad_s);
 }
 
 void Gimbal::Stop()
@@ -147,7 +162,14 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 	}
 	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
 		-config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
-	const float torque =config_.torque_sign *rate_pid_.Step(rate_target, motor.vel_rad_s, dt_s);
+	float raw_torque =
+		rate_pid_.Step(rate_target, motor.vel_rad_s, dt_s) +
+		FrictionFeedforward(rate_target);
+	if (config_.max_torque_nm > 0.0F) {
+		raw_torque = std::clamp(raw_torque, -config_.max_torque_nm,
+					config_.max_torque_nm);
+	}
+	const float torque = config_.torque_sign * raw_torque;
 
 	if (!std::isfinite(torque)) 
 	{
@@ -238,7 +260,14 @@ bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
 	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
     -config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
 
-	const float torque = config_.torque_sign * rate_pid_.Step(rate_target, measured_rate, dt_s);
+	float raw_torque =
+		rate_pid_.Step(rate_target, measured_rate, dt_s) +
+		FrictionFeedforward(rate_target);
+	if (config_.max_torque_nm > 0.0F) {
+		raw_torque = std::clamp(raw_torque, -config_.max_torque_nm,
+					config_.max_torque_nm);
+	}
+	const float torque = config_.torque_sign * raw_torque;
 
 	if (!std::isfinite(torque)) 
 	{

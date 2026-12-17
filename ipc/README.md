@@ -12,7 +12,7 @@
 机器人 → 视觉（每个控制周期发布一次，`RobotToVision`，布局由视觉端指定，32 字节）：
 
 - `q[4]`：IMU 四元数（body-to-world，`w, x, y, z` 顺序）
-- `yaw_vel` / `pitch_vel`：yaw / pitch 电机角速度（rad/s）
+- `yaw_vel` / `pitch_vel`：yaw / pitch 均优先取 IMU 对应欧拉角速度（IMU 无效时回退对应电机角速度，rad/s）
 - `bullet_speed`：最近一次实际弹速（m/s），暂时保留，当前固定为 0
 - `bullet_count`：当前 17 mm 允许发弹量，暂时保留，当前固定为 0
 - `enemy_color`：0 未知 / 1 红方 / 2 蓝方，暂时保留，当前固定为 0

@@ -45,11 +45,14 @@ struct GimbalConfig {
 	float max_head_rate_rad_s = 8.0F; /* 角速度目标限制 */
 
 	float torque_sign = 1.0F;         /* 方向*/
-	float angle_kp = 5.0F;            /* 角度增益 */
-	PidGains rate_gains{1.0F, 0.1F, 0.0F}; /*速度环PID增益*/
+	float angle_kp = 12.0F;           /* 角度增益 */
+	PidGains rate_gains{2.0F, 1.0F, 0.0F}; /*速度环PID增益*/
 	
-	float max_torque_nm = 3.0F; /*最大扭矩 */
-	float rate_integral_nm = 0.2F;/*速度环积分限幅 */
+	float max_torque_nm = 4.0F; /*最大扭矩 */
+	float rate_integral_nm = 1.5F;/*速度环积分限幅 */
+	/* 静摩擦前馈（基于 rate_target 的平滑 tanh 补偿，0 关闭）。 */
+	float friction_torque_nm = 0.20F;
+	float friction_rate_rad_s = 0.06F;
 	float max_lead_rad = 0.5F;        /* 满误差 */
 	/* 开环力矩最大增速 */
 	float max_torque_rate_nm_s = 30.0F;
@@ -86,6 +89,7 @@ public:
 	float LastVisionTargetRad() const { return vision_last_target_rad_; }
 
 private:
+	float FrictionFeedforward(float rate_target) const;
 	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);
 
 	bool UpdateOpenLoop(const GimbalCommand& command, float dt_s,

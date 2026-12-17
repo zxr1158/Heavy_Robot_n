@@ -119,6 +119,7 @@ struct ImuState {
 	 * difference is mostly hold-and-jump noise.
 	 */
 	float yaw_rate_rad_s = 0.0F;
+	float pitch_rate_rad_s = 0.0F;
 	/* Body-to-world quaternion (w, x, y, z). */
 	float quat_w = 1.0F;
 	float quat_x = 0.0F;

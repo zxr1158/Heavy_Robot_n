@@ -31,10 +31,13 @@ struct PitchConfig {
 	/* Position -> rate -> torque cascade. */
 	float angle_kp = 15.0F;     /* rate target per rad of angle error */
 	float max_rate_rad_s = 6.0F;
-	PidGains rate_gains{13.0F, 1.0F, 0.0F};
+	PidGains rate_gains{10.0F, 2.5F, 0.0F};
 	/* 力矩上限 */
 	float max_torque_nm = 10.0F;
 	float rate_integral_nm = 5.0F;
+	/* 静摩擦前馈（基于 rate_target 的平滑 tanh 补偿，0 关闭）。 */
+	float friction_torque_nm = 0.22F;
+	float friction_rate_rad_s = 0.10F;
 
 	/*
 	 * Gravity feedforward: signed torque needed to hold the arm at
@@ -42,7 +45,7 @@ struct PitchConfig {
 	 * peak is at the horizontal and it falls to zero when the arm is vertical.
 	 * 0 disables the feedforward.
 	 */
-	float gravity_torque_nm = 3.0F;
+	float gravity_torque_nm = 1.25F;
 	float gravity_level_rad = 0.0F;
 
 	/*
@@ -77,6 +80,7 @@ public:
 		    float& torque_nm);
 
 private:
+	float FrictionFeedforward(float rate_target) const;
 	float ClampAngle(float mech_rad) const;
 	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);
 

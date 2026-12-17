@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -458,6 +459,12 @@ void CyclicWorker::Run()
 				out.q[1] = imu.quat_x;
 				out.q[2] = imu.quat_y;
 				out.q[3] = imu.quat_z;
+				if (imu.valid && std::isfinite(imu.yaw_rate_rad_s)) {
+					out.yaw_vel = imu.yaw_rate_rad_s;
+				}
+				if (imu.valid && std::isfinite(imu.pitch_rate_rad_s)) {
+					out.pitch_vel = imu.pitch_rate_rad_s;
+				}
 			}
 			/* bullet_speed / bullet_count / enemy_color stay 0 until a
 			 * data source is wired up. */

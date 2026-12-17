@@ -210,6 +210,13 @@ bool ImuDecoder::Update(const wire::ImuSample& sample,
 					(std::sin(decoded_.roll_rad) * gyro[1] +
 					 std::cos(decoded_.roll_rad) * gyro[2]) /
 					cos_pitch;
+				/*
+				 * ZYX Euler pitch rate from the body gyro:
+				 *   pitch_dot = cos(roll) * wy - sin(roll) * wz
+				 */
+				decoded_.pitch_rate_rad_s =
+					std::cos(decoded_.roll_rad) * gyro[1] -
+					std::sin(decoded_.roll_rad) * gyro[2];
 				float quat[4]{};
 				filter_.Quaternion(quat);
 				decoded_.quat_w = quat[0];

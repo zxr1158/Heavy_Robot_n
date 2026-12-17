@@ -58,5 +58,35 @@ int main()
 	    std::fabs(rate_state.yaw_rad - 0.1F) > 0.005F) {
 		return 1;
 	}
+
+	hr::sensors::ImuDecoder pitch_decoder;
+	hr::wire::ImuSample pitch_sample{};
+	hr::ImuState pitch_state{};
+	pitch_sample.valid = 1;
+	pitch_sample.length = sizeof(pitch_sample.data);
+	pitch_sample.data[4] = 0x08; /* +1 g on Z */
+	for (unsigned i = 0; i < 1101; ++i) {
+		pitch_sample.seq = i;
+		pitch_sample.timestamp_ms = 3000 + i;
+		if (i < 1000) {
+			pitch_sample.data[8] = 0;
+			pitch_sample.data[9] = 0;
+		} else {
+			pitch_sample.data[8] = 0x03;
+			pitch_sample.data[9] = 0xAC;
+		}
+		pitch_decoder.Update(
+			pitch_sample, pitch_sample.timestamp_ms * 1000000ULL,
+			pitch_state);
+	}
+	std::printf("valid=%d pitch=%.6f rad pitch_rate=%.6f rad/s\n",
+		    pitch_state.valid, pitch_state.pitch_rad,
+		    pitch_state.pitch_rate_rad_s);
+	/* Fixed [0, 0, +1g] accel pulls pitch back toward horizontal via ESKF. */
+	if (!pitch_state.valid ||
+	    std::fabs(pitch_state.pitch_rate_rad_s - 1.0F) > 0.01F ||
+	    !(pitch_state.pitch_rad > 0.04F)) {
+		return 1;
+	}
 	return 0;
 }

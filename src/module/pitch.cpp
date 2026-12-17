@@ -39,10 +39,23 @@ void Pitch::Configure(const PitchConfig& config)
 	config_.rate_integral_nm =FiniteOr(std::fabs(config_.rate_integral_nm), 0.0F);
 	config_.gravity_torque_nm = FiniteOr(config_.gravity_torque_nm, 0.0F);
 	config_.gravity_level_rad =FiniteOr(config_.gravity_level_rad, 0.0F);
+	config_.friction_torque_nm = FiniteOr(std::fabs(config_.friction_torque_nm), 0.0F);
+	config_.friction_rate_rad_s = FiniteOr(std::fabs(config_.friction_rate_rad_s), 0.0F);
 	config_.vision_timeout_s =FiniteOr(std::fabs(config_.vision_timeout_s), 0.0F);
 
 	rate_pid_.Configure(config_.rate_gains, config_.max_torque_nm,config_.rate_integral_nm);
 	Stop();
+}
+
+float Pitch::FrictionFeedforward(float rate_target) const
+{
+	if (!(config_.friction_torque_nm > 0.0F) ||
+	    !(config_.friction_rate_rad_s > 0.0F) ||
+	    !std::isfinite(rate_target) || rate_target == 0.0F) {
+		return 0.0F;
+	}
+	return config_.friction_torque_nm *
+	       std::tanh(rate_target / config_.friction_rate_rad_s);
 }
 
 void Pitch::Stop()
@@ -163,7 +176,7 @@ bool Pitch:: Update(float stick, const JointState& motor, float dt_s,float& torq
 	const float pid_torque =rate_pid_.Step(rate_target, sign * motor.vel_rad_s, dt_s);
 	/*重力补偿*/
 	const float gravity =config_.gravity_torque_nm * std::cos(mech_rad - config_.gravity_level_rad);
-	float torque = pid_torque + gravity;
+	float torque = pid_torque + FrictionFeedforward(rate_target) + gravity;
 
 	if (config_.max_torque_nm > 0.0F)
 	{
