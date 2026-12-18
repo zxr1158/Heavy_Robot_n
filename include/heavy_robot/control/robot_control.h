@@ -87,11 +87,11 @@ public:
 	void SetVisionYawTarget(float yaw_rad, bool valid = true);
 	/*
 	 * Vision mode from the shared-memory command: 0 cuts feed torque (泄力),
-	 * 1 holds hold_torque_nm, 2 fires. Modes 1 and 2 share one wait cycle
-	 * (hold → interval → fill detect); at the cycle end the feed wheel fires
-	 * only if the current mode is 2, and skips firing when it is 1. Expires
-	 * with the gimbal vision timeout, after which the remote handle takes
-	 * over the feed wheel again. Safe to call from another thread.
+	 * both 1 and 2 command firing using the same startup branch as the remote
+	 * Update (fill detection then immediate fire), and later shots repeat at
+	 * the configured period while firing is active. Expires with the gimbal
+	 * vision timeout, after which the remote handle takes over the feed wheel
+	 * again. Safe to call from another thread.
 	 */
 	void SetVisionMode(std::uint8_t mode);
 

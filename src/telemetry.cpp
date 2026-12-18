@@ -5,12 +5,12 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <exception>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -18,6 +18,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <thread>
 #include <unistd.h>
 
 #include "heavy_robot/command.h"
@@ -167,17 +168,6 @@ int ReadRequest(int fd, char* buffer, std::size_t size)
 		}
 	}
 	return -1;
-}
-
-void SleepPeriod(unsigned int milliseconds)
-{
-	struct timespec remaining {
-		static_cast<time_t>(milliseconds / 1000U),
-		static_cast<long>(milliseconds % 1000U) * 1000000L
-	};
-
-	while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
-	}
 }
 
 /* True when `query` contains key, either bare or with a value. */
@@ -511,6 +501,9 @@ void TelemetryServer::ServeEvents(int fd)
 	if (SendAll(fd, header, sizeof(header) - 1U) != 0) {
 		return;
 	}
+	using Clock = std::chrono::steady_clock;
+	const auto period = std::chrono::milliseconds(config_.period_ms);
+	auto next = Clock::now();
 	while (!stop_.load(std::memory_order_relaxed)) {
 		MasterSnapshot snapshot;
 		config_.snapshot(config_.context, snapshot);
@@ -520,7 +513,13 @@ void TelemetryServer::ServeEvents(int fd)
 		if (SendAll(fd, event.data(), event.size()) != 0) {
 			break;
 		}
-		SleepPeriod(config_.period_ms);
+		// Skip missed updates if a slow client blocks the send.
+		next += period;
+		const auto now = Clock::now();
+		if (next <= now) {
+			next += ((now - next) / period + 1) * period;
+		}
+		std::this_thread::sleep_until(next);
 	}
 }
 

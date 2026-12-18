@@ -3,45 +3,39 @@
 
 #include <cstdint>
 
-#include "heavy_robot/algorithm/pid.h"
 #include "heavy_robot/model/robot_state.h"
 
 namespace hr {
 
 struct TriggerConfig {
 	/* 填满检测阶段的推力，N*m。 */
-	float fill_torque_nm = 2.0F;
+	float fill_torque_nm = 1.00F;
 	/* 填满判定：速度低于该阈值（电机侧 rad/s）视为接近静止。 */
-	float fill_speed_rad_s = 0.1F;
+	float fill_speed_rad_s = 0.05F;
 	/* 速度持续接近静止达到该时间（s）即判定填满，立刻发射。 */
-	float fill_detect_s = 0.4F;
-	/* 发射位置闭环的力矩上限，N*m；闭环输出范围为 fire_min_torque_nm ~ torque_nm。 */
-	float torque_nm = 10.0F;
-	/* 发射位置闭环的负向力矩下限，N*m（默认允许 -1 N*m 轻微制动）。 */
-	float fire_min_torque_nm = -5.0F;
+	float fill_detect_s = 0.2F;
+	/* 高扭矩阶段的力矩，N*m（填满检测通过后输出 feed_duration_s）。 */
+	float torque_nm = 9.0F;
 	/* 低扭矩保持阶段的力矩，N*m（随后输出 hold_duration_s）。 */
-	float hold_torque_nm = 1.5F;
-	/* 发射：填满后位置闭环相对填满位置转过的角度（rad，电机侧）。 */
-	float fire_angle_rad = 1.00F;
-	/* 位置环角度误差到速度目标的增益（rad/s per rad）；速度目标限幅到 max_speed_rad_s。 */
-	float fire_angle_kp = 12.0F;
-	/* 位置环速度环 PID，输出 N*m，最终限幅到 fire_min_torque_nm ~ torque_nm。 */
-	PidGains fire_rate_gains{5.0F, 1.0F, 0.0F};
-	/* 发射位置到位容差（rad）。 */
-	float fire_tolerance_rad = 0.10F;
-	/* 发射位置闭环超时保护（s）；<=0 关闭。到位或超时后进入保持阶段。 */
-	float fire_timeout_s = 1.0F;
+	float hold_torque_nm = 0.60F;
+	/* Feed 按单调时钟计时（秒），超速切断输出期间不暂停。 */
+	float feed_duration_s = 0.01;
 	/* 一个周期内低扭矩持续时间，s。 */
 	float hold_duration_s = 1.0F;
 	/* 发弹间隔：保持结束后继续输出 hold_torque_nm 该时间（s），再开始下一轮填满检测。 */
-	float feed_interval_s = 1.0F;
+	float feed_interval_s = 2.0F;
 	/*
 	 * Motor-side speed above which the torque is cut. The drive reports
 	 * vel_rad_s at the motor shaft, so cap it in those units, from the speed
 	 * the mechanism should run at (not the gearbox output speed).
-	 * 仅作用于高扭矩发射阶段（Feed）以外的阶段；发射阶段不检查速度。
+	 * 用于高扭矩发射阶段（Feed）以外的所有阶段；超速即切断扭矩。
 	 */
-	float max_speed_rad_s = 3.0F;
+	float max_speed_rad_s = 7.0F;
+	/*
+	 * 高扭矩发射阶段（Feed）专用的超速阈值，电机侧 rad/s；
+	 * 超速即切断扭矩。其余阶段使用 max_speed_rad_s。
+	 */
+	float feed_max_speed_rad_s = 15.0F;
 };
 
 class Trigger {
@@ -52,33 +46,30 @@ public:
 
 	/*
 	 * `enabled` is the task-level feed decision, `motor` the feed motor's
-	 * feedback, `dt_s` the control period. While enabled the module runs a
+	 * feedback, `dt_s` the control period, `now_ns` the monotonic cycle time.
+	 * While enabled the module runs a
 	 * repeating cycle:
 	 *   1. 填满检测：输出 fill_torque_nm 推力，直到速度持续低于
 	 *      fill_speed_rad_s 达到 fill_detect_s；
-	 *   2. 发射：以填满时的位置为基准做位置闭环，转动 fire_angle_rad；
-	 *      到位（fire_tolerance_rad）或超时（fire_timeout_s）后进入保持；
+	 *   2. 发射：立刻输出 torque_nm，持续 feed_duration_s；
 	 *   3. 保持：输出 hold_torque_nm，持续 hold_duration_s；
 	 *   4. 发弹间隔：继续输出 hold_torque_nm，持续 feed_interval_s，随后回到 1。
 	 * Writes the torque into `torque_nm` and returns true when the motor may
 	 * be driven; false means the caller must command zero (not enabled, no
-	 * fresh feedback, or over the speed cap outside the Feed phase).
+	 * fresh feedback, or over the speed cap).
 	 */
 	bool Update(bool enabled, const JointState& motor, float dt_s,
-		    float& torque_nm);
+		    std::uint64_t now_ns, float& torque_nm);
 
 	/*
 	 * 视觉控制分支，mode 来自共享内存命令：
-	 *   0：泄力，输出零扭矩并复位整个周期。
-	 *   1：力矩保持；与 2 共用同一个等待周期（Hold → Interval →
-	 *      FillDetect），周期结束时若为 1 则跳过发射，重新开始下一轮等待。
-	 *   2：开火；与 1 共用等待周期，周期结束（填满检测通过）时若为 2 则
-	 *      执行位置闭环发射（fire_angle_rad），完成后进入下一轮等待。
-	 *      已开始的发射即使中途切回 1 也会完成。
+	 *   0：泄力，输出零扭矩并复位。
+	 *   1/2：都视为开火指令，走与 Update 相同的启动分支：从填满检测开始，
+	 *        填满后立刻发射，之后按同一周期循环发弹。
 	 * 返回 false 表示调用方应输出零扭矩。
 	 */
 	bool UpdateVision(std::uint8_t mode, const JointState& motor,
-			  float dt_s, float& torque_nm);
+			  float dt_s, std::uint64_t now_ns, float& torque_nm);
 
 private:
 	enum class Phase : std::uint8_t { FillDetect, Feed, Hold, Interval };
@@ -87,20 +78,16 @@ private:
 	};
 
 	void ResetVision();
-	/* Start/step the position loop; returns true when the fire move is done. */
-	void BeginFire(const JointState& motor);
-	bool StepFire(const JointState& motor, float dt_s, float& torque_nm);
 
 	TriggerConfig config_{};
-	Pid fire_rate_pid_{};
-	float fire_target_rad_ = 0.0F;
-	float fire_time_s_ = 0.0F;
 	Phase phase_ = Phase::FillDetect;
 	float fill_time_s_ = 0.0F;
 	float phase_time_s_ = 0.0F;
+	std::uint64_t feed_start_ns_ = 0U;
 	VisionPhase vision_phase_ = VisionPhase::Idle;
 	float vision_fill_time_s_ = 0.0F;
 	float vision_phase_time_s_ = 0.0F;
+	std::uint64_t vision_feed_start_ns_ = 0U;
 };
 
 } // namespace hr

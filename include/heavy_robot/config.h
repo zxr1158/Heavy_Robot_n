@@ -28,7 +28,7 @@ struct Options {
 	int cpu = -1;
 	int priority = 80;
 	unsigned int web_port = 8080U;
-	unsigned int web_period_ms = 50U;
+	unsigned int web_period_ms = 10U;
 	unsigned int capture_s = 120U;
 	/*
 	 * How many configured slaves the status printer and the telemetry page

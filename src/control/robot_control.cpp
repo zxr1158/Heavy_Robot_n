@@ -329,9 +329,9 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		float trigger_torque = 0.0F;
 		const bool driven = vision_mode >= 0
 			? trigger_.UpdateVision(static_cast<std::uint8_t>(vision_mode),
-						feed, state.dt_s, trigger_torque)
+						feed, state.dt_s, state.time_ns, trigger_torque)
 			: trigger_.Update(targets_.trigger, feed, state.dt_s,
-					  trigger_torque);
+					  state.time_ns, trigger_torque);
 		if (driven)
 	    {
 			out.command[trigger_slot_] = trigger_torque;
