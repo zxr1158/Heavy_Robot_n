@@ -7,8 +7,10 @@
 #include <string>
 #include <utility>
 
+#include "heavy_robot/algorithm/mecanum.h"
 #include "heavy_robot/command.h"
 #include "heavy_robot/control/robot_control.h"
+#include "heavy_robot/module/friction.h"
 #include "heavy_robot/module/gantry.h"
 #include "heavy_robot/module/pitch.h"
 
@@ -889,6 +891,24 @@ void CheckVisionTargets()
 	      "pitch target must clamp to the mechanism limit");
 }
 
+void CheckFrictionSpeedOnly()
+{
+	FrictionConfig config;
+	Friction friction;
+	friction.Configure(config);
+	JointState motor{};
+	motor.valid = true;
+	for (std::size_t i = 0; i < kFrictionWheelCount; ++i) {
+		float current = 0.0F;
+		motor.vel_rad_s = config.direction[i] * config.speed_rpm / RpmPerRadPerSecond();
+		Check(friction.Update(i, config.switch_position, motor, kDt, current) &&
+		      std::fabs(current) < 1e-4F, "no extra current at target on fresh PID");
+		Check(friction.Update(i, 0U, motor, kDt, current) &&
+		      current == -config.direction[i] * config.brake_current_a,
+		      "switch off must retain friction braking");
+	}
+}
+
 void CheckVisionFeedMode()
 {
 	RobotControlConfig config;
@@ -923,7 +943,7 @@ void CheckVisionFeedMode()
 
 	/* mode 1 走与 Update 相同的启动分支：填满检测通过后立即发射。 */
 	const float expected_period =
-		config.trigger.feed_duration_s + config.trigger.hold_duration_s +
+		kDt + config.trigger.hold_duration_s +
 		config.trigger.feed_interval_s + config.trigger.fill_detect_s;
 	control.SetVisionMode(1U);
 	robot.remote.left_switch = 0U;
@@ -948,6 +968,7 @@ void CheckVisionFeedMode()
 	      "vision mode 1 must fire immediately after fill detection");
 
 	/* mode 1/2 都是开火，切换不中断周期。 */
+	feed.pos_total_rad += config.trigger.step_rad;
 	bool back_to_hold = false;
 	bool retriggered = false;
 	int period_steps = 0;
@@ -1015,7 +1036,7 @@ void CheckFeedDeadline()
 	for (bool vision : {false, true}) {
 		TriggerConfig config;
 		config.fill_detect_s = 0.0F;
-		config.feed_duration_s = 0.03F;
+		config.feed_timeout_s = 0.03F;
 		config.hold_duration_s = 0.1F;
 		config.feed_interval_s = 0.0F;
 		config.feed_max_speed_rad_s = config.max_speed_rad_s + 4.0F;
@@ -1036,24 +1057,28 @@ void CheckFeedDeadline()
 		}
 		Check(torque == config.torque_nm, "must enter feed");
 		const auto start = now;
-		/* 高扭矩阶段使用 feed_max_speed_rad_s，高于常规上限仍可发射。 */
+		/* 位置环使用独立速度上限，速度反馈产生阻尼。 */
 		motor.vel_rad_s = config.max_speed_rad_s + 1.0F;
 		now = start + 5000000ULL;
-		Check(step() && torque == config.torque_nm,
+		Check(step() && torque > 0.0F && torque < config.torque_nm,
 		      "feed must use feed_max_speed_rad_s instead of max_speed_rad_s");
 		motor.vel_rad_s = config.feed_max_speed_rad_s + 1.0F;
 		now = start + 10000000ULL;
 		Check(!step() && torque == 0.0F,
 		      "overspeed must cut feed above feed_max_speed_rad_s");
-		/* Feed 到期后转 Hold，恢复使用常规 max_speed_rad_s。 */
-		motor.vel_rad_s = config.max_speed_rad_s + 1.0F;
+		// 即使一直超速，截止时间也不能推迟，恢复反馈不允许自动重试。
 		now = start + 30000000ULL;
-		Check(!step() && torque == 0.0F,
-		      "hold must use max_speed_rad_s and cut torque");
+		Check(!step() && torque == 0.0F, "timeout must cut torque");
 		motor.vel_rad_s = 0.0F;
-		now = start + 31000000ULL;
-		Check(step() && torque == config.hold_torque_nm,
-		      "late recovery must not resume expired feed");
+		now += 1000000000ULL;
+		Check(!step() && torque == 0.0F, "timeout must latch until release");
+		if (vision) trigger.UpdateVision(0U, motor, kDt, now, torque);
+		else trigger.Update(false, motor, kDt, now, torque);
+		Check(step() && torque == config.torque_nm, "release must clear timeout");
+		motor.valid = false;
+		Check(!step() && torque == 0.0F, "lost feedback must cut torque");
+		motor.valid = true;
+		Check(!step() && torque == 0.0F, "must not resume interrupted position loop");
 	}
 }
 
@@ -1062,7 +1087,7 @@ void CheckTriggerFillDetect()
 	TriggerConfig config;
 	config.fill_torque_nm = 2.0F;
 	config.hold_torque_nm = 1.0F;
-	config.feed_duration_s = 0.03F;
+	config.feed_timeout_s = 0.5F;
 	config.feed_max_speed_rad_s = config.max_speed_rad_s + 4.0F;
 	Trigger trigger;
 	trigger.Configure(config);
@@ -1083,6 +1108,11 @@ void CheckTriggerFillDetect()
 	Check(!step() && torque == 0.0F,
 	      "trigger must cut torque above the speed cap");
 
+	motor.vel_rad_s = 0.0F;
+	for (int i = 0; i < 12; ++i) step();
+	motor.vel_rad_s = 1.0F;
+	Check(step() && torque == config.fill_torque_nm, "motion must restart fill detection");
+	motor.pos_total_rad = 3.0F; // 预填充期间的位移不计入进给。
 	motor.vel_rad_s = 0.05F; /* near stationary */
 	const int fill_steps =
 		static_cast<int>(config.fill_detect_s / dt + 0.5F);
@@ -1105,18 +1135,21 @@ void CheckTriggerFillDetect()
 				 config.fill_detect_s) <= 0.02F,
 	      "low speed for fill_detect_s must fire immediately at high torque");
 
-	/* 高扭矩发射阶段使用专用阈值 feed_max_speed_rad_s。 */
-	motor.vel_rad_s = config.max_speed_rad_s + 2.0F;
-	Check(step() && torque == config.torque_nm,
-	      "feed phase must still run between max_speed and feed_max_speed");
-	motor.vel_rad_s = config.feed_max_speed_rad_s + 1.0F;
-	Check(!step() && torque == 0.0F,
-	      "feed phase must cut torque above feed_max_speed");
-
-	/* 超速不延长 30 ms 发射窗口，到期后降到保持扭矩。 */
-	motor.vel_rad_s = 0.05F;
+	const float target = 3.0F + 6.28F / 6.0F;
+	motor.pos_total_rad = target - 0.1F;
+	motor.pos_rad = motor.pos_total_rad - 6.28F;
+	motor.vel_rad_s = 0.0F;
+	Check(step() && std::fabs(torque - config.position_kp * 0.1F) < 1e-4F,
+	      "position loop must use the fixed multi-turn target across wrap");
+	motor.pos_total_rad = target;
+	motor.vel_rad_s = 1.0F;
+	Check(step() && torque < 0.0F, "moving through target must brake before hold");
+	motor.pos_total_rad += 0.1F;
+	motor.vel_rad_s = 0.0F;
+	Check(step() && torque < 0.0F, "overshoot must reverse correction");
+	motor.pos_total_rad = target;
 	Check(step() && torque == config.hold_torque_nm,
-	      "overspeed must not extend the 30 ms feed window");
+	      "settled position must enter hold");
 
 	/* 保持阶段同样做速度纠察。 */
 	motor.vel_rad_s = config.max_speed_rad_s + 2.0F;
@@ -1141,6 +1174,12 @@ void CheckTriggerFillDetect()
 	      std::fabs(static_cast<float>(tail_steps) * dt -
 			(config.hold_duration_s + config.feed_interval_s)) <= 0.04F,
 	      "hold and 2 s feed interval must keep hold_torque then restart detection");
+	motor.pos_total_rad += 0.4F;
+	motor.vel_rad_s = 0.0F;
+	for (int i = 0; i < fill_steps + 1; ++i) step();
+	Check(torque == config.torque_nm, "new fill must start a fresh stroke");
+	motor.pos_total_rad += 6.28F / 6.0F;
+	Check(step() && torque == config.hold_torque_nm, "new stroke must use new fill origin");
 }
 
 void CheckChassisFollow()
@@ -1395,6 +1434,7 @@ int main()
 	CheckChassisRotation();
 	CheckYawFeedbackSigns();
 	CheckVisionTargets();
+	CheckFrictionSpeedOnly();
 	CheckVisionFeedMode();
 	CheckTriggerFillDetect();
 	CheckFeedDeadline();

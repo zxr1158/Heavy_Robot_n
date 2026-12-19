@@ -72,7 +72,7 @@ void LauncherControl::Step(const RobotState& state, MotorOutput& out)
 		const std::size_t slot = friction_slots_[i];
 		const JointState& motor =slot < state.joint_count ? state.joints[slot] : kNoMotor;
 		if (friction_.Update(i, state.remote.stop_switch, motor,
-				     state.trigger_active, state.dt_s,
+				     state.dt_s,
 				     out.command[slot]))
 		{
 			friction_running = true;

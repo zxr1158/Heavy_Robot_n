@@ -32,7 +32,6 @@ void Friction::Configure(const FrictionConfig& config)
 	config_.current_limit_a = MagnitudeOrZero(config.current_limit_a);
 	config_.integral_limit_a = MagnitudeOrZero(config.integral_limit_a);
 	config_.speed_filter_hz = MagnitudeOrZero(config.speed_filter_hz);
-	config_.feed_forward_current_a = MagnitudeOrZero(config.feed_forward_current_a);
 	config_.brake_current_a = MagnitudeOrZero(config.brake_current_a);
 	config_.brake_stop_rpm = MagnitudeOrZero(config.brake_stop_rpm);
 	config_.torque_limit_nm = MagnitudeOrZero(config.torque_limit_nm);
@@ -71,7 +70,7 @@ bool Friction::HasFilteredSpeed(std::size_t wheel) const
 }
 
 bool Friction::Update(std::size_t wheel, std::uint32_t switch_position,
-		      const JointState& motor, bool trigger_active, float dt_s,
+		      const JointState& motor, float dt_s,
 		      float& current_a)
 {
 	current_a = 0.0F;
@@ -115,16 +114,7 @@ bool Friction::Update(std::size_t wheel, std::uint32_t switch_position,
 		const float target_rpm =config_.direction[wheel] * config_.speed_rpm;
 		const float pid_current = pid.Step(target_rpm, measured_rpm, dt_s);
 		if (!std::isfinite(pid_current)) {pid.Reset();return false;}
-		/* 拨盘推弹前馈，与 pitch 的重力补偿一样在 PID 外叠加 */
-		const float feed_forward = trigger_active
-			? config_.direction[wheel] * config_.feed_forward_current_a
-			: 0.0F;
-		float current = pid_current + feed_forward;
-		if (config_.current_limit_a > 0.0F)
-		{
-			current = std::clamp(current, -config_.current_limit_a, config_.current_limit_a);
-		}
-		current_a = current;
+		current_a = pid_current;
 		return true;
 	}
 

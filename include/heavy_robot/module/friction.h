@@ -32,10 +32,6 @@ struct FrictionConfig {
 	 * 只滤反馈，不滤设定值和输出，避免发射瞬时扰动被抹平。
 	 */
 	float speed_filter_hz = 50.0F;
-	/*
-	 * 拨盘推弹时的电流前馈，单位 A；0 关闭。实际按该轮 direction 取符号。
-	 */
-	float feed_forward_current_a = 5.0F;
 	/* 反向停止 */
 	float brake_current_a = 1.0F;
 	float brake_stop_rpm = 50.0F;
@@ -53,7 +49,7 @@ public:
 	void Configure(const FrictionConfig& config);
 	void Stop();
 	bool Update(std::size_t wheel, std::uint32_t switch_position,
-		    const JointState& motor, bool trigger_active, float dt_s,
+		    const JointState& motor, float dt_s,
 		    float& current_a);
 	/* 速度环实际使用的反馈（滤波后，rad/s）；无有效反馈时为 0。 */
 	float FilteredSpeedRadPerSec(std::size_t wheel) const;

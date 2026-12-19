@@ -149,8 +149,6 @@ struct RobotState {
 	float dt_s = 0.0F;
 	std::uint64_t time_ns = 0U;
 	bool control_on = true; /* master automatic control selected */
-	/* 下板拨盘实际在输出力矩，供上板摩擦轮前馈使用。 */
-	bool trigger_active = false;
 };
 
 /* Same fields as the slave's struct chassis_command: each axis is -1..1. */

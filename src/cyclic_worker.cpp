@@ -367,8 +367,6 @@ void CyclicWorker::Run()
 				state.imu = ImuState{};
 				state.robot_enabled = false;
 			}
-			state.trigger_active = drive_board < master_.slave_count() &&
-				robot_states[drive_board].trigger_active;
 		}
 		/*--------------*/
 
@@ -427,14 +425,9 @@ void CyclicWorker::Run()
 
 			if (stopping || controls_[s] == nullptr) {
 				output = MotorOutput{};
-				robot_states[s].trigger_active = false;
 				continue;
 			}
 			controls_[s]->Step(state, output);
-		}
-		if (drive_board < master_.slave_count() && controls_[drive_board] != nullptr) {
-			robot_states[drive_board].trigger_active = !stopping &&
-				static_cast<RobotControl*>(controls_[drive_board].get())->TriggerActive();
 		}
 
 		/* Publish IMU attitude and gimbal velocities for the vision process. */
