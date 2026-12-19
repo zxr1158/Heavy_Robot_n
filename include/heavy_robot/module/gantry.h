@@ -73,26 +73,26 @@ struct GantryConfig {
 	}};//PI增益
 	std::array<std::array<float, 2>, kGantryPhases> targets_mm
 	{{ // front, rear
-		{{203.0F, 203.0F}}, // RaiseAll
+		{{207.0F, 207.0F}}, // RaiseAll
 		{{0.0F, 0.0F}},    // RaiseFront，前组收回零位，后组保持
 		{{0.0F, 0.0F}},    // RaiseRear，后组收回零位，前组保持
-		{{0.0F, 203.0F}},   // LowerRear，后组回到最低点
-		{{203.0F, 0.0F}},   // LowerFront，前组回到最低点
-		{{7.0F, 7.0F}},   // LowerAll，四轴回到最低点
+		{{0.0F, 207.0F}},   // LowerRear，后组回到最低点
+		{{207.0F, 0.0F}},   // LowerFront，前组回到最低点
+		{{13.0F, 13.0F}},   // LowerAll，四轴回到最低点
 		{{0.0F, 0.0F}},   // Retreat，暂定回最低点，待现场确认
 	}};
 	// 确认零点后四轴自动抬升到的目标高度，mm（0 表示留在零点）。
 	float zero_raise_mm = 13.0F;
-	float position_kp = 5.0F;          // 1 mm 误差 -> 2 mm/s
-	float pair_sync_kp = 5.0F;
+	float position_kp = 10.0F;          // 1 mm 误差 -> 2 mm/s
+	float pair_sync_kp = 10.0F;
 	float group_sync_kp = 30.0F;
 	float sync_speed_limit = 40.0F;     // <= speed_limit
 
-	float speed_limit = 80.0F;
-	float acceleration = 40.0F;
+	float speed_limit = 400.0F;
+	float acceleration = 50.0F;
 	float stop_acceleration = 30.0F;
 
-	float sync_slow_mm = 10.0F;         // > position_tolerance_mm
+	float sync_slow_mm = 15.0F;         // > position_tolerance_mm
 	float sync_stop_mm = 30.0F;         // > sync_slow_mm
 
 	float position_tolerance_mm = 1.5F; // 到位容差；必须 < sync_slow_mm

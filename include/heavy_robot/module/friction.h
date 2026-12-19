@@ -24,7 +24,7 @@ struct FrictionConfig {
 	/* 方向选择 */
 	std::array<float, kFrictionWheelCount> direction{-1.0F, 1.0F};
 	/* PID 参数设置*/
-	PidGains speed_gains{0.10F, 0.001F, 0.0F};
+	PidGains speed_gains{0.05F, 0.001F, 0.0F};
 	float current_limit_a = 15.0F;
 	float integral_limit_a = 3.0F;
 	/*

@@ -574,6 +574,8 @@ void CyclicWorker::Run()
 				debug.left_switch = state.remote.left_switch;
 				if (robot != nullptr) {
 					debug.gimbal_torque_nm = robot->GimbalTorque();
+					debug.trigger_timeout = robot->TriggerTimedOut();
+					debug.trigger_fault = robot->TriggerFaulted();
 					debug.target_rad = robot->GimbalTargetRad();
 					debug.vision_active =
 						robot->GimbalVisionActive();

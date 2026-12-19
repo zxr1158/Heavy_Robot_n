@@ -916,6 +916,7 @@ void CheckVisionFeedMode()
 	config.gimbal.mode = GimbalMode::Off;
 	config.gimbal.vision_timeout_s = 0.5F;
 	config.trigger.fill_torque_nm = 2.0F;
+	config.trigger.pre_feed_torque_nm = 3.0F;
 	config.trigger.hold_torque_nm = 1.0F;
 	config.trigger.torque_nm = 10.0F;
 	RobotControl control(config, kBoard1MotorRoles, kBoard1MotorRoleCount);
@@ -941,7 +942,6 @@ void CheckVisionFeedMode()
 	Check(output.command[1] != 0.0F && control.TriggerActive(),
 	      "remote switch must run the feed wheel");
 
-	/* mode 1 走与 Update 相同的启动分支：填满检测通过后立即发射。 */
 	const float expected_period =
 		kDt + config.trigger.hold_duration_s +
 		config.trigger.feed_interval_s + config.trigger.fill_detect_s;
@@ -951,23 +951,21 @@ void CheckVisionFeedMode()
 	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
 	      control.TriggerActive(),
 	      "vision mode 1 must start in fill detection");
-	bool fired = false;
-	int first_steps = 1;
 	for (int i = 0; i < 400; ++i) {
 		control.SetVisionMode(1U);
 		step();
-		++first_steps;
-		if (std::fabs(output.command[1] - config.trigger.torque_nm) < 1e-5F) {
-			fired = true;
-			break;
-		}
+		Check(output.command[1] == config.trigger.fill_torque_nm && control.TriggerActive(),
+		      "vision mode 1 must stay ready without starting pre-feed");
 	}
-	Check(fired &&
-	      std::fabs(static_cast<float>(first_steps) * kDt -
-			config.trigger.fill_detect_s) <= 0.05F,
-	      "vision mode 1 must fire immediately after fill detection");
 
-	/* mode 1/2 都是开火，切换不中断周期。 */
+	control.SetVisionMode(2U);
+	step();
+	Check(output.command[1] == config.trigger.pre_feed_torque_nm,
+	      "switching from ready to mode 2 must start pre-feed without refilling");
+	step();
+	Check(output.command[1] == config.trigger.torque_nm,
+	      "mode 2 must enter feed after pre-feed");
+
 	feed.pos_total_rad += config.trigger.step_rad;
 	bool back_to_hold = false;
 	bool retriggered = false;
@@ -987,7 +985,7 @@ void CheckVisionFeedMode()
 	}
 	Check(back_to_hold && retriggered &&
 	      std::fabs(static_cast<float>(period_steps) * kDt - expected_period) <= 0.05F,
-	      "vision modes 1 and 2 must both keep firing at the configured period");
+	      "vision mode 2 must keep firing at the configured period");
 
 	/* 0→2 同样走启动分支：先填满检测，填满后立即开火。 */
 	control.SetVisionMode(0U);
@@ -997,7 +995,7 @@ void CheckVisionFeedMode()
 	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
 	      control.TriggerActive(),
 	      "vision mode 2 must start in fill detection");
-	fired = false;
+	bool fired = false;
 	int second_first = 1;
 	for (int i = 0; i < 400; ++i) {
 		control.SetVisionMode(2U);
@@ -1068,17 +1066,30 @@ void CheckFeedDeadline()
 		      "overspeed must cut feed above feed_max_speed_rad_s");
 		// 即使一直超速，截止时间也不能推迟，恢复反馈不允许自动重试。
 		now = start + 30000000ULL;
-		Check(!step() && torque == 0.0F, "timeout must cut torque");
+		Check(!step() && torque == 0.0F && trigger.TimedOut() && !trigger.Faulted(),
+		      "debug timeout must cut torque separately from fault");
 		motor.vel_rad_s = 0.0F;
 		now += 1000000000ULL;
 		Check(!step() && torque == 0.0F, "timeout must latch until release");
 		if (vision) trigger.UpdateVision(0U, motor, kDt, now, torque);
 		else trigger.Update(false, motor, kDt, now, torque);
-		Check(step() && torque == config.torque_nm, "release must clear timeout");
+		Check(!trigger.TimedOut(), "release must clear timeout");
+		Check(step() && torque == config.torque_nm, "must restart after release");
+		now += 30000000ULL;
 		motor.valid = false;
-		Check(!step() && torque == 0.0F, "lost feedback must cut torque");
+		Check(!step() && torque == 0.0F && trigger.Faulted() && !trigger.TimedOut(),
+		      "lost feedback at deadline must still fault");
 		motor.valid = true;
 		Check(!step() && torque == 0.0F, "must not resume interrupted position loop");
+		config.debug_timeout = false;
+		trigger.Configure(config);
+		Check(step() && torque == config.pre_feed_torque_nm,
+		      "reset must start with pre-feed kick");
+		now += 10000000ULL;
+		Check(step(), "must enter feed after pre-feed kick");
+		now += 30000000ULL;
+		Check(!step() && trigger.Faulted() && !trigger.TimedOut(),
+		      "normal timeout must still fault");
 	}
 }
 

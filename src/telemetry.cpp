@@ -572,6 +572,7 @@ std::string TelemetryServer::BuildJson(
 			"\"left_switch\":%u,\"gimbal_torque\":%.6g,"
 			"\"vision_active\":%u,\"vision_mode\":%d,\"target_rad\":%.6g,"
 			"\"vision_target_rad\":%.6g,"
+			"\"trigger_timeout\":%u,\"trigger_fault\":%u,"
 			"\"wheel_rpm\":[%.6g,%.6g,%.6g,%.6g],"
 			"\"wheel_current\":[%.6g,%.6g,%.6g,%.6g]}",
 			state.control.enabled ? 1U : 0U,
@@ -587,6 +588,8 @@ std::string TelemetryServer::BuildJson(
 			static_cast<int>(state.control.vision_mode),
 			FiniteOrZero(state.control.target_rad),
 			FiniteOrZero(state.control.vision_target_rad),
+			state.control.trigger_timeout ? 1U : 0U,
+			state.control.trigger_fault ? 1U : 0U,
 			FiniteOrZero(state.control.wheel_rpm[0]),
 			FiniteOrZero(state.control.wheel_rpm[1]),
 			FiniteOrZero(state.control.wheel_rpm[2]),

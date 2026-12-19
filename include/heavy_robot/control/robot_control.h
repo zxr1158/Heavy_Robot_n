@@ -76,6 +76,8 @@ public:
 		return index < wheel_count_ ? wheel_slots_[index] : kNoSlot;
 	}
 	float GimbalTorque() const { return gimbal_torque_; }
+	bool TriggerTimedOut() const { return trigger_.TimedOut(); }
+	bool TriggerFaulted() const { return trigger_.Faulted(); }
 	bool TriggerActive() const { return trigger_active_; }
 	float GimbalTargetRad() const { return gimbal_.TargetRad(); }
 	/* Last fresh vision mode (0..2) applied this cycle, or -1 when stale. */

@@ -51,6 +51,8 @@ struct ControlDebug {
 	float gimbal_torque_nm = 0.0F;
 	/* Axis target and vision state; yaw on Robot, pitch on Launcher. */
 	bool vision_active = false;
+	bool trigger_timeout = false;
+	bool trigger_fault = false;
 	/* Fresh vision feed mode: -1 stale, 0 release, 1 hold, 2 fire. */
 	std::int8_t vision_mode = -1;
 	float target_rad = 0.0F;

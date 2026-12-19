@@ -497,6 +497,8 @@ function buildAux(card, index, blocks, control) {
       '<span class="v"><b data-f="vision-target">—</b><i>rad</i></span></div>' +
       '<div class="stat"><span class="k">视觉拨弹模式</span>' +
       '<span class="v"><b data-f="vision-mode">—</b></span></div>' +
+      '<div class="stat"><span class="k">拨弹盘保护</span>' +
+      '<span class="v"><b data-f="trigger-stop">—</b></span></div>' +
       "</div></div>";
   }
   card.auxEl.innerHTML = html;
@@ -687,6 +689,8 @@ function renderSlave(index, slave, cycleUs) {
   if (ctl && ctl.target_rad !== undefined) {
     setField(card.auxEl, "target-rad", fmt(ctl.target_rad, 3));
     setField(card.auxEl, "vision-target", fmt(ctl.vision_target_rad, 4));
+    setField(card.auxEl, "trigger-stop", ctl.trigger_fault ? "故障" :
+      ctl.trigger_timeout ? "闭环超时" : "—");
     setField(card.auxEl, "vision-mode",
       ctl.vision_mode === undefined ? "—"
         : (VISION_MODES[String(ctl.vision_mode)] || String(ctl.vision_mode)));
@@ -747,6 +751,7 @@ const BLOCK_FIELDS = {
 };
 const CONTROL_FIELDS = {
   wheel_rpm: ["目标轮速", "rad/s"], wheel_current: ["轮电流", "A"], gimbal_torque: ["云台力矩", "N·m"],
+  trigger_timeout: ["拨弹盘闭环超时"], trigger_fault: ["拨弹盘故障"],
   vision_active: ["视觉接管"], vision_mode: ["视觉模式"],
   target_rad: ["控制目标", "rad"], vision_target_rad: ["视觉目标", "rad"]
 };
