@@ -78,6 +78,8 @@ void RobotControl::Configure(const RobotControlConfig& config,
 		gantry_slots.fill(kNoSlot);
 	}
 	gantry_ = Gantry(config_.gantry, gantry_slots);
+	lift_slots_ = gantry_slots;
+	search_ = {};
 	next_stair_up_ = true;
 	stair_active_ = false;
 	switch_released_ = false;
@@ -146,6 +148,98 @@ void RobotControl::ResetMotion()
 	vision_mode_ = -1;
 }
 
+void RobotControl::BeginSearch(Search stage, const RobotState& state)
+{
+	search_ = {};
+	search_.stage = stage;
+	search_.start_ns = state.time_ns;
+	const auto base = stage == Search::Rear ? 2U : 0U;
+	for (unsigned i = 0; i < 2; ++i)
+		search_.legs[i].last = state.joints[lift_slots_[base + i]].sample_count;
+	stair_active_ = true;
+	holding_since_ns_.reset();
+	chassis_.Reset();
+	for (auto& pid : wheel_pid_) pid.Reset();
+}
+
+GantryRequest RobotControl::SearchEdge(const RobotState& state)
+{
+	const auto& cfg = config_.descent;
+	const bool rear = search_.stage == Search::Rear;
+	const auto block = [&](const char* reason) {
+		search_.stage = Search::Blocked;
+		search_.reverse = false;
+		stair_active_ = false;
+		gantry_.SetDescentStatus(reason);
+		return GantryRequest::None;
+	};
+	if (state.time_ns < search_.start_ns ||
+	    state.time_ns - search_.start_ns >= cfg.search_timeout_ms * 1000000ULL)
+		return block("search timeout");
+	if (cfg.confirm_samples < 2 || !(cfg.reverse_m_s > 0.0F) ||
+	    !(cfg.reverse_m_s <= config_.chassis.max_vx_m_s) || wheel_count_ != kChassisWheelCount)
+		return block("invalid descent config");
+
+	const auto fresh = [&](const JointState& j) {
+		return j.valid && j.feedback_time_ns <= state.time_ns &&
+			state.time_ns - j.feedback_time_ns <= config_.gantry.feedback_ms * 1000000ULL;
+	};
+	bool stopped = true;
+	for (auto slot : wheel_slots_) {
+		const auto& j = state.joints[slot];
+		if (slot >= state.joint_count || !fresh(j) || !std::isfinite(j.vel_rad_s))
+			return block("wheel feedback lost");
+		stopped &= std::fabs(j.vel_rad_s) * config_.chassis.geometry.wheel_radius_m
+			<= 0.01F * config_.chassis.gear_ratio;
+	}
+
+	if (search_.stage == Search::Unload) {
+		// 前腿到位后的 3 秒保持期内先慢退，再等待四轮停稳。
+		const auto elapsed = state.time_ns - search_.start_ns;
+		search_.reverse = !search_.skip_reverse && elapsed < cfg.unload_reverse_ms * 1000000ULL;
+		gantry_.SetDescentStatus(search_.reverse ? "unload front" : "wait for stop");
+		if (search_.reverse || elapsed < 3000000000ULL || !stopped)
+			return GantryRequest::None;
+		search_ = {};
+		gantry_.SetDescentStatus("lowering");
+		return GantryRequest::LowerAll;
+	}
+
+	// 后组只判断 CubeMars-0 正向力矩，前组判断 L0 正向、L1 负向电流。
+	std::array<bool, 2> unloaded{};
+	std::array<bool, 2> confirmed{};
+	bool updated = true;
+	for (unsigned i = 0; i < 2; ++i) {
+		const auto slot = lift_slots_[(rear ? 2 : 0) + i];
+		const auto& j = state.joints[slot];
+		if (slot >= state.joint_count || !fresh(j) || !std::isfinite(j.torque_nm))
+			return block("leg feedback lost");
+		updated &= j.feedback_time_ns > search_.start_ns;
+		if (rear && i == 1) continue; // CubeMars-1 仅检查反馈有效性和新鲜度。
+		auto& sample = search_.legs[i];
+		const float threshold = rear ? cfg.rear_threshold_nm : cfg.front_threshold_a;
+		if (!std::isfinite(threshold) || threshold < 0.0F) return block("invalid descent config");
+		const bool free = i == 0 ? j.torque_nm > threshold : j.torque_nm < -threshold;
+		unloaded[i] = free;
+		if (j.sample_count != sample.last) {
+			sample.last = j.sample_count;
+			if (!free) sample.consecutive = 0;
+			else if (sample.consecutive < cfg.confirm_samples) ++sample.consecutive;
+		}
+		confirmed[i] = free && sample.consecutive >= cfg.confirm_samples;
+	}
+	// 达到悬空判据就停车，连续确认并停稳后才允许放腿。
+	const bool stop = unloaded[0] && (rear || unloaded[1]);
+	const bool ready = confirmed[0] && (rear || confirmed[1]);
+	search_.reverse = updated && !stop;
+	gantry_.SetDescentStatus(rear ? (search_.reverse ? "align rear" : "check rear")
+	                               : (search_.reverse ? "align front" : "check front"));
+	if (!updated || !ready || !stopped) return GantryRequest::None;
+	search_ = {};
+	gantry_.SetDescentStatus("lowering");
+	return rear ? GantryRequest::LowerRear : GantryRequest::LowerFront;
+}
+
 bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 {
 	const bool enabled = state.control_on && state.operational && state.link_up &&
@@ -158,18 +252,34 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	GantryRequest request = GantryRequest::None;
 	if (enabled && status.zeroed && status.fault == GantryFault::None) {
 		if (!stair_active_ && edge) {
-			request = next_stair_up_ ? GantryRequest::RaiseAll : GantryRequest::LowerRear;
+			if (next_stair_up_) {
+				request = GantryRequest::RaiseAll;
+			} else if (status.state == GantryState::Holding && task_.armed()) {
+				if (status.phase == GantryPhase::LowerFront) {
+					// 卸载中断后重新触发只等待停车，不重复后退。
+					stair_active_ = true;
+					search_.stage = Search::Unload;
+					search_.start_ns = state.time_ns;
+					search_.reverse = false;
+					search_.skip_reverse = true;
+				} else {
+					BeginSearch(status.phase == GantryPhase::LowerRear ? Search::Front : Search::Rear, state);
+				}
+			}
+		} else if (stair_active_ && !next_stair_up_ && search_.stage == Search::Off &&
+		           status.state == GantryState::Holding && status.phase == GantryPhase::LowerRear) {
+			BeginSearch(Search::Front, state);
 		} else if (stair_active_ && status.state == GantryState::Holding && holding_since_ns_.has_value() &&
 			state.time_ns >= *holding_since_ns_ &&
 			state.time_ns - *holding_since_ns_ >= 3000000000ULL) {
 			switch (status.phase) {
 			case GantryPhase::RaiseAll:   request = GantryRequest::RaiseFront; break;
 			case GantryPhase::RaiseFront: request = GantryRequest::RaiseRear; break;
-			case GantryPhase::LowerRear:  request = GantryRequest::LowerFront; break;
-			case GantryPhase::LowerFront: request = GantryRequest::LowerAll; break;
 			default: break;
 			}
 		}
+		if (search_.stage != Search::Off && search_.stage != Search::Blocked)
+			request = SearchEdge(state);
 	}
 	gantry_.Update(state, request, {}, enabled, out, true);
 	out.block_manual = status.OwnsAxes();
@@ -178,7 +288,17 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 			(status.state == GantryState::Moving || status.state == GantryState::Holding);
 		holding_since_ns_.reset();
 	}
+	if (request != GantryRequest::None && !next_stair_up_ && !stair_active_) {
+		search_.stage = Search::Blocked;
+		gantry_.SetDescentStatus("deployment rejected");
+	}
 	if (!enabled || status.fault != GantryFault::None) {
+		if (search_.reverse) {
+			chassis_.Reset();
+			for (auto& pid : wheel_pid_) pid.Reset();
+		}
+		search_ = {};
+		gantry_.SetDescentStatus("-");
 		stair_active_ = false;
 		holding_since_ns_.reset();
 	}
@@ -193,22 +313,22 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 		 */
 		return status.state == GantryState::Moving || status.state == GantryState::Stopping;
 	}
-	/*
-	 * Going down, the lift lowers on its own but the chassis stays with the
-	 * operator: the wheels have to find the step edge, so the remote must keep
-	 * driving them while the gantry descends. Returning false lets Step() run
-	 * its normal remote path, which fills the wheel, gimbal and trigger slots
-	 * on top of the lift commands Gantry::Update already wrote into out.
-	 */
-	const bool descent = status.phase == GantryPhase::LowerRear ||
-		status.phase == GantryPhase::LowerFront ||
-		status.phase == GantryPhase::LowerAll;
+	if (search_.stage != Search::Off) return false;
+	const bool descent = !next_stair_up_;
 	if (status.state == GantryState::Holding) {
 		if (status.phase == GantryPhase::RaiseRear || status.phase == GantryPhase::LowerAll) {
+			gantry_.SetDescentStatus("-");
 			next_stair_up_ = !next_stair_up_;
 			stair_active_ = false;
 			wheels_coasting_ = true;
 			return !descent;
+		}
+		if (status.phase == GantryPhase::LowerFront) {
+			search_ = {};
+			search_.stage = Search::Unload;
+			search_.start_ns = state.time_ns;
+			SearchEdge(state); // 首周期检查轮速反馈并启动计时，此时不可能请求回收。
+			return false;
 		}
 		if (!holding_since_ns_.has_value()) {
 			holding_since_ns_ = state.time_ns;
@@ -274,7 +394,20 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 
 	/*---底盘跟随---*/
 	ChassisCommand chassis_cmd = targets_.chassis;
-	if (config_.follow.enabled) {
+	const bool descending = (!next_stair_up_ && stair_active_) || search_.stage == Search::Blocked;
+	if (descending) {
+		// 使用车体坐标，屏蔽摇杆平移和云台跟随。停车时清除后退斜坡和积分。
+		chassis_cmd = {};
+		head_yaw = config_.chassis.yaw_zero_rad;
+		head_valid = true;
+		wheels_coasting_ = false;
+		if (search_.reverse) {
+			chassis_cmd.x = -config_.descent.reverse_m_s / config_.chassis.max_vx_m_s;
+		} else {
+			chassis_.Reset();
+			for (auto& pid : wheel_pid_) pid.Reset();
+		}
+	} else if (config_.follow.enabled) {
 		/*
 		 * Only the IMU cascade holds the head in the world frame; in encoder
 		 * mode the gimbal holds the joint angle itself, so rotating the chassis
@@ -307,7 +440,7 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		const JointState& joint = state.joints[slot];
 		const float measured_rpm = joint.vel_rad_s * rpm_per_rad_s;
 
-		if (wheels_coasting_ || !joint.valid || !wheels_.valid)
+		if (wheels_coasting_ || !joint.valid || !std::isfinite(measured_rpm) || !wheels_.valid)
 		{
 			wheel_pid_[i].Reset();
 			continue;

@@ -583,7 +583,9 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output, bool start
 	if (status_.state == GantryState::Moving) {
 		AdvanceTrajectory(dt);
 		bool at_target = progress_mm_ >= distance_;
-		const std::size_t arrival_axes = status_.phase == GantryPhase::ZeroRaise
+		// 下放后腿到位后底盘才可继续后退。
+		const std::size_t arrival_axes = (status_.phase == GantryPhase::ZeroRaise ||
+			status_.phase == GantryPhase::LowerRear || status_.phase == GantryPhase::LowerAll)
 			? kGantryAxes : kGantryGroupAxes;
 		for (std::size_t i = 0; at_target && i < arrival_axes; ++i) {
 			at_target = std::fabs(target_[i] - status_.position_mm[i]) <= config_.position_tolerance_mm;

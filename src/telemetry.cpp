@@ -86,6 +86,7 @@ void AppendGantry(std::string& out, const hr::GantryStatus& g)
 		  FiniteOrZero(g.sync_error_mm), FiniteOrZero(g.fault_sync_error_mm),
 		  FiniteOrZero(g.fault_position_error_mm), FiniteOrZero(g.fault_velocity_mm_s),
 		  g.feedback_mask, g.request_result);
+	AppendFmt(out, ",\"descent\":\"%s\"", g.descent);
 	const auto append_axes = [&](const char* name, const auto& values) {
 		AppendFmt(out, ",\"%s\":[", name);
 		for (std::size_t i = 0; i < values.size(); ++i) {

@@ -622,7 +622,7 @@ function renderSlave(index, slave, cycleUs) {
   if (blocks.gantry) {
     const g = blocks.gantry;
     let info = statHtml("零点", g.zeroed ? "已确认" : "未确认") +
-      statHtml("状态", g.state) + statHtml("动作阶段", g.phase) + statHtml("故障", g.fault) +
+      statHtml("状态", g.state) + statHtml("动作阶段", g.phase) + statHtml("下楼", g.descent) + statHtml("故障", g.fault) +
       statHtml("配置", g.configured ? "有效" : "无效") +
       statHtml("升降轴接管", g.owns_axes ? "是" : "否") +
       statHtml("允许输出", g.output_allowed ? "是" : "否") +

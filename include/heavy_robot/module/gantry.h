@@ -75,7 +75,7 @@ struct GantryConfig {
 	{{ // front, rear
 		{{207.0F, 207.0F}}, // RaiseAll
 		{{0.0F, 0.0F}},    // RaiseFront，前组收回零位，后组保持
-		{{0.0F, 0.0F}},    // RaiseRear，后组收回零位，前组保持
+		{{0.0F, 4.0F}},   // RaiseRear，后组收至 4 mm，前组保持
 		{{0.0F, 207.0F}},   // LowerRear，后组回到最低点
 		{{207.0F, 0.0F}},   // LowerFront，前组回到最低点
 		{{13.0F, 13.0F}},   // LowerAll，四轴回到最低点
@@ -113,6 +113,7 @@ struct GantryStatus
 	bool configured = false;/*config正确标识*/
 	bool zeroed = false;/*零点确认*/
 	
+	const char* descent = "-";
 	const char* request_result = "";
 
 	float sync_error_mm = 0.0F;/*同步误差*/
@@ -140,6 +141,7 @@ public:
 	Gantry(const GantryConfig& config, const GantrySlots& slots);
 
 	void Update(const RobotState& robot, GantryRequest request,const GantrySupport& support, bool allow_motion, MotorOutput& output, bool startup_zero = false);
+	void SetDescentStatus(const char* label) { status_.descent = label; }
 	const GantryStatus& Status() const { return status_; }
 
 private:

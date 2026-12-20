@@ -517,6 +517,8 @@ void CheckRobotControlOwnership()
 			robot.joints[slot].valid = true;
 			robot.joints[slot].feedback_time_ns = robot.time_ns;
 		}
+		for (unsigned i = 0; i < 4; ++i)
+			robot.joints[control.WheelSlot(i)].feedback_time_ns = robot.time_ns;
 		control.Step(robot, output);
 	};
 	robot.remote.stairs_pressed = true;
@@ -538,15 +540,102 @@ void CheckRobotControlOwnership()
 	      "the startup raise must finish at the zero-raise target");
 	for (std::size_t i = 0; i < 4; ++i) robot.joints[control.WheelSlot(i)].valid = true;
 	const auto& status = control.GetGantryStatus();
+	const auto verify_search = [&](bool rear) {
+		auto& first = robot.joints[kSlots[rear ? 2 : 0]];
+		auto& second = robot.joints[kSlots[rear ? 3 : 1]];
+		const auto previous = rear ? GantryPhase::RaiseRear : GantryPhase::LowerRear;
+		const auto sample = [&](float a, float b) {
+			first.torque_nm = a;
+			second.torque_nm = b;
+			++first.sample_count;
+			++second.sample_count;
+			step();
+		};
+		const auto check_wheels = [&](bool reverse) {
+			const int signs[] = {1, -1, -1, 1};
+			for (unsigned i = 0; i < 4; ++i) {
+				const float rpm = control.Wheels().motor_rpm[i];
+				Check(reverse ? rpm * signs[i] > 0 : rpm == 0, "body-frame descent wheel targets");
+			}
+		};
+		Check(status.phase == previous, "must wait before deploying legs");
+		if (rear) {
+			sample(0, 1);
+			check_wheels(true);
+			for (unsigned i = 0; i < config.descent.confirm_samples; ++i) sample(0.50F, 0);
+			check_wheels(true);
+			Check(status.phase == previous, "threshold equality must keep searching");
+			for (unsigned i = 0; i < config.descent.confirm_samples; ++i) sample(0.49F, -1);
+			check_wheels(true);
+			Check(status.phase == previous, "CubeMars-1 torque cannot release the rear legs");
+		} else {
+			for (unsigned i = 0; i < config.descent.confirm_samples; ++i) {
+				sample(0.20F, -0.21F);
+				check_wheels(true);
+				sample(0.21F, -0.20F);
+				check_wheels(true);
+			}
+			sample(0.21F, -0.21F);
+			check_wheels(false);
+			Check(status.phase == previous, "front pair needs consecutive samples beyond both thresholds");
+		}
+		sample(-1, 1);
+		check_wheels(true);
+		sample(0.51F, -1);
+		for (int i = 0; i < 10; ++i) step();
+		Check(status.phase == previous, "one repeated frame cannot confirm suspension");
+		check_wheels(false);
+		if (rear) {
+			sample(0.50F, 1); // Reset CubeMars-0 confirmation at the threshold.
+			check_wheels(true);
+		} else {
+			for (unsigned i = 0; i < config.descent.confirm_samples; ++i) sample(0.51F, 1);
+			check_wheels(true);
+			Check(status.phase == previous, "one free front leg cannot deploy the pair");
+		}
+		const float second_torque = rear ? 1.0F : -1.0F;
+		for (unsigned i = 1; i < config.descent.confirm_samples; ++i) sample(0.51F, second_torque);
+		check_wheels(false);
+		Check(status.phase == previous, "opposite sign must restart confirmation");
+		robot.joints[control.WheelSlot(0)].vel_rad_s = 30;
+		sample(0.51F, second_torque);
+		Check(status.phase == previous, "wait until wheels stop");
+		robot.joints[control.WheelSlot(0)].vel_rad_s = 0;
+		sample(0.51F, second_torque);
+	};
 	const auto run = [&](bool up, const std::array<GantryPhase, 3>& phases) {
 		if (!up) {
-			/* The operator drives the chassis for the whole descent. */
 			robot.remote.chassis_x = 0.5F;
 		}
 		robot.remote.stairs_pressed = false;
 		step();
 		robot.remote.stairs_pressed = true;
 		step();
+		if (!up) {
+			for (unsigned i = 0; i < config.descent.search_timeout_ms / 10; ++i) step();
+			Check(std::string(status.descent) == "search timeout", "rear search must time out");
+			robot.remote.stairs_pressed = false;
+			step();
+			robot.remote.stairs_pressed = true;
+			step();
+			robot.joints[kSlots[3]].torque_nm = 1.0F;
+			++robot.joints[kSlots[3]].sample_count;
+			++robot.joints[kSlots[2]].sample_count;
+			step();
+			Check(control.Wheels().motor_rpm[0] > 0, "reverse on first fresh pair without waiting for CubeMars-1 torque");
+			robot.joints[control.WheelSlot(1)].valid = false;
+			step();
+			robot.joints[control.WheelSlot(1)].valid = true;
+			step();
+			Check(std::string(status.descent) == "wheel feedback lost" &&
+			      control.Wheels().motor_rpm[0] == 0 && status.phase == GantryPhase::RaiseRear,
+			      "restoring wheel feedback must not resume reverse automatically");
+			robot.remote.stairs_pressed = false;
+			step();
+			robot.remote.stairs_pressed = true;
+			step();
+			verify_search(true);
+		}
 		for (std::size_t n = 0; n < phases.size(); ++n) {
 			const auto phase = phases[n];
 			Check(status.phase == phase && status.state == GantryState::Moving, "phase order");
@@ -565,8 +654,8 @@ void CheckRobotControlOwnership()
 			for (int ticks = 0; ticks < 800 && status.state == GantryState::Moving; ++ticks) {
 				for (std::size_t i = 0; i < 4; ++i) {
 					if (!up) {
-						Check(output.command[control.WheelSlot(i)] != 0.0F,
-							"the remote must drive the chassis while the lift descends");
+						Check(output.command[control.WheelSlot(i)] == 0.0F,
+							"the chassis must stop during leg deployment");
 					} else {
 						const float amps = phase == GantryPhase::RaiseFront ? push_current[i] : 0.0F;
 						Check(output.command[control.WheelSlot(i)] == amps, "stair wheel current");
@@ -575,23 +664,37 @@ void CheckRobotControlOwnership()
 				step();
 			}
 			Check(status.state == GantryState::Holding && status.fault == GantryFault::None, "phase completion");
-			if (n < 2) {
+			if (!up && n == 0) {
+				step();
+				verify_search(false);
+			} else if (n < 2) {
 				const auto holding_since = robot.time_ns;
 				while (robot.time_ns - holding_since < 3000000000ULL) {
 					Check(status.phase == phase && status.state == GantryState::Holding, "three second dwell");
 					for (std::size_t i = 0; i < 4; ++i) {
 						if (!up) {
-							Check(output.command[control.WheelSlot(i)] != 0.0F,
-								"the remote must keep the chassis through the descent dwell");
+							const int signs[] = {1, -1, -1, 1};
+							const bool reverse = robot.time_ns - holding_since < 500000000ULL;
+							const float rpm = control.Wheels().motor_rpm[i];
+							Check(reverse ? rpm * signs[i] > 0 : rpm == 0,
+								"reverse only for the first 500 ms after front deployment");
 						} else {
 							Check(output.command[control.WheelSlot(i)] == push_current[i],
 								"dwell wheel current");
 						}
 					}
+					if (!up && robot.time_ns - holding_since >= 2990000000ULL)
+						robot.joints[control.WheelSlot(0)].vel_rad_s = 30;
+					step();
+				}
+				if (!up) {
+					Check(status.phase == GantryPhase::LowerFront && status.state == GantryState::Holding,
+					      "moving wheel must delay retraction after unloading");
+					robot.joints[control.WheelSlot(0)].vel_rad_s = 0;
 					step();
 				}
 				Check(status.phase == phases[n + 1] && status.state == GantryState::Moving,
-					"start next phase exactly three seconds after entering Holding");
+					"advance after the dwell and wheel stop");
 			}
 		}
 		for (std::size_t i = 0; i < 4; ++i) {

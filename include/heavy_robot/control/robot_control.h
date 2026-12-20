@@ -43,7 +43,17 @@
 
 namespace hr {
 
+struct DescentConfig {
+	float reverse_m_s = 0.05F;
+	unsigned unload_reverse_ms = 500; // 前腿放下后，在保持期内慢退卸载
+	float rear_threshold_nm = 0.50F; // CubeMars-0 正向力矩
+	float front_threshold_a = 0.20F;
+	unsigned confirm_samples = 5;
+	unsigned search_timeout_ms = 15000;
+};
+
 struct RobotControlConfig {
+	DescentConfig descent{};
 	RemoteTaskConfig remote{};
 	ChassisConfig chassis{};
 	GimbalConfig gimbal{};
@@ -99,6 +109,22 @@ public:
 
 private:
 	void ResetMotion();
+	enum class Search { Off, Rear, Front, Unload, Blocked };
+	struct LegSample {
+		std::uint32_t last = 0;
+		unsigned consecutive = 0;
+	};
+	struct EdgeSearch {
+		Search stage = Search::Off;
+		std::uint64_t start_ns = 0;
+		std::array<LegSample, 2> legs{};
+		bool reverse = false;
+		bool skip_reverse = false;
+	};
+	GantrySlots lift_slots_{};
+	EdgeSearch search_{};
+	void BeginSearch(Search stage, const RobotState& state);
+	GantryRequest SearchEdge(const RobotState& state);
 	bool StepStairs(const RobotState& state, MotorOutput& out);
 	/* Fresh vision mode 0..2, or -1 when vision has no fresh command. */
 	std::int8_t VisionMode(float dt_s);
