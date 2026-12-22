@@ -32,14 +32,14 @@ constexpr std::size_t kNoSlot = kMaxJoints;
 
 /*
  * What a motor slot is wired to. The role decides which task/module owns the
- * slot, and whether the wire word is a torque (MIT) or a current (C620); the
+ * slot, and whether the wire word is a torque (MIT) or a current (C610/C620); the
  * position of a slot says nothing on its own.
  */
 enum class MotorRole : std::uint8_t {
 	Unused = 0,
 	GimbalYaw,     /* gimbal yaw, MIT torque */
 	ChassisWheel,  /* mecanum wheel, C620 current */
-	Gantry,        /* C620-G group on CAN1, separate from the four lift axes */
+	Gantry,        /* Head pickup slide, ordered Y pair then X pair */
 	LiftRear,      /* rear lift, MIT torque */
 	LiftFront,     /* front lift, C620 current */
 	Lock,          /* lock, MIT torque */
@@ -81,7 +81,7 @@ struct JointState {
 	float pos_rad = 0.0F;      /* single-turn angle, wrapped by the drive */
 	float pos_total_rad = 0.0F; /* accumulated multi-turn angle */
 	float vel_rad_s = 0.0F;
-	/* MIT torque in N*m; C620 slots carry the torque current in A. */
+	/* MIT torque in N*m; C610/C620 slots carry the torque current in A. */
 	float torque_nm = 0.0F;
 	std::uint32_t sample_count = 0U; /* accepted feedback frames */
 	std::uint64_t feedback_time_ns = 0U; /* monotonic time of last decoded CAN frame */
@@ -137,6 +137,8 @@ struct GantrySupport {
 	std::uint64_t received_ns = 0U; // CLOCK_MONOTONIC
 };
 
+enum class HeadControl { Waiting, Gimbal, Slide };
+
 /* Everything the task layer may look at during one cycle. */
 struct RobotState {
 	std::array<JointState, kMaxJoints> joints{};
@@ -148,6 +150,7 @@ struct RobotState {
 	bool robot_enabled = false; /* ECAT_TX_FLAG_ROBOT_ENABLED */
 	float dt_s = 0.0F;
 	std::uint64_t time_ns = 0U;
+	HeadControl head_control = HeadControl::Gimbal;
 	bool control_on = true; /* master automatic control selected */
 };
 
@@ -161,6 +164,7 @@ struct ChassisCommand {
 /* Same fields as the slave's struct gimbal_command. */
 struct GimbalCommand {
 	float yaw = 0.0F;
+	float slide_pitch = 0.0F;
 };
 
 /* Task layer output: what the robot should do this cycle. */

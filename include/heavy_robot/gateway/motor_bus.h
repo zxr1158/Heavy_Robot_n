@@ -3,11 +3,11 @@
 /*
  * CAN motor protocols. The gateway only moves frames, so this is where a
  * frame becomes JointState (feedback) or a MotorOutput word becomes a frame
- * (command). Three protocols are used by the robot:
+ * (command). Supported protocols:
  *
  *   DmMit        DM4310 / DM3507, MIT torque frame, enable frame ..FC
  *   CubeMarsMit  CubeMars MIT mode, control ID 0x01, feedback ID 0x00
- *   C620         M3508/M2008, 0x200 broadcast current frame, 0x201..0x204
+ *   C620 / C610  DJI current frames 0x200 and 0x1FF, feedback 0x201..0x208
  *
  * Multi-turn unwrapping lives here too, because it depends on the drive's
  * reported range and on seeing every feedback frame, in order.
@@ -31,6 +31,7 @@ enum class MotorProtocol : std::uint8_t {
 	DmMit,
 	CubeMarsMit,
 	C620,
+	C610,
 };
 
 /* Drive range as configured in the motor, not the mechanics. */
@@ -42,7 +43,7 @@ struct MotorRange {
 
 /*
  * One motor slot's wiring. `control_id` is the DM control ID, the CubeMars
- * control ID (0x01), or the C620 motor ID (1..4). `feedback_id` is the ID the
+ * control ID (0x01), or the C620/C610 motor ID (1..8). `feedback_id` is the ID the
  * drive answers on. `slot` is the RobotState / MotorRole slot.
  */
 struct MotorBinding {
@@ -107,7 +108,7 @@ private:
 		      SlotState& slot);
 	void DecodeCubeMars(const MotorBinding& binding, const CanFrame& frame,
 			    SlotState& slot);
-	void DecodeC620(const MotorBinding& binding, const CanFrame& frame,
+	void DecodeDjiCurrent(const MotorBinding& binding, const CanFrame& frame,
 			SlotState& slot);
 
 	std::array<SlotState, wire::kMaxMotorSlots> slots_{};

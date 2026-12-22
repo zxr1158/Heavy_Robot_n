@@ -28,9 +28,9 @@ struct TriggerConfig {
 	bool debug_timeout = true;      // 调试时超时单独标记，仍卸力等待撤销
 	float hold_torque_nm = 0.80F;
 	/* 一个周期内低扭矩持续时间，s。 */
-	float hold_duration_s = 1.0F;
+	float hold_duration_s = 0.5F;
 	/* 发弹间隔：保持结束后继续输出 hold_torque_nm 该时间（s），再开始下一轮填满检测。 */
-	float feed_interval_s = 2.0F;
+	float feed_interval_s = 0.5F;
 	/*
 	 * Motor-side speed above which the torque is cut. The drive reports
 	 * vel_rad_s at the motor shaft, so cap it in those units, from the speed

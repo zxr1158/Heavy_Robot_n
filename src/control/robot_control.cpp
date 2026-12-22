@@ -77,6 +77,7 @@ void RobotControl::Configure(const RobotControlConfig& config,
 	if (gantry_counts[0] != kGantryGroupAxes || gantry_counts[1] != kGantryGroupAxes) {
 		gantry_slots.fill(kNoSlot);
 	}
+	slide_.Configure(config_.slide, roles_.data(), role_count_);
 	gantry_ = Gantry(config_.gantry, gantry_slots);
 	lift_slots_ = gantry_slots;
 	search_ = {};
@@ -131,6 +132,7 @@ void RobotControl::Reset()
 void RobotControl::ResetMotion()
 {
 	chassis_.Reset();
+	slide_.Reset();
 	gimbal_.Stop();
 	trigger_.Reset();
 	for (Pid& pid : wheel_pid_) 
@@ -244,34 +246,42 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 {
 	const bool enabled = state.control_on && state.operational && state.link_up &&
 		state.robot_enabled && state.remote.valid && !state.remote.stop;
-	const bool pressed = enabled && state.remote.stairs_pressed;
+	const bool pressed = enabled && state.remote.stairs_pressed;//按1，松0
 	const bool edge = pressed && switch_released_;
 	switch_released_ = enabled && !pressed;
 
 	const auto& status = gantry_.Status();
 	GantryRequest request = GantryRequest::None;
 	if (enabled && status.zeroed && status.fault == GantryFault::None) {
-		if (!stair_active_ && edge) {
-			if (next_stair_up_) {
-				request = GantryRequest::RaiseAll;
-			} else if (status.state == GantryState::Holding && task_.armed()) {
-				if (status.phase == GantryPhase::LowerFront) {
+		if (!stair_active_ && edge) 
+		{
+			if (next_stair_up_) {request = GantryRequest::RaiseAll;} 
+			else if (status.state == GantryState::Holding && task_.armed()) 
+			{
+				if (status.phase == GantryPhase::LowerFront) 
+				{
 					// 卸载中断后重新触发只等待停车，不重复后退。
 					stair_active_ = true;
 					search_.stage = Search::Unload;
 					search_.start_ns = state.time_ns;
 					search_.reverse = false;
 					search_.skip_reverse = true;
-				} else {
+				} 
+				else
+			    {
 					BeginSearch(status.phase == GantryPhase::LowerRear ? Search::Front : Search::Rear, state);
-				}
+				} 
 			}
-		} else if (stair_active_ && !next_stair_up_ && search_.stage == Search::Off &&
-		           status.state == GantryState::Holding && status.phase == GantryPhase::LowerRear) {
+		} 
+		else if (stair_active_ && !next_stair_up_ && search_.stage == Search::Off &&
+		status.state == GantryState::Holding && status.phase == GantryPhase::LowerRear) 
+	    {
 			BeginSearch(Search::Front, state);
-		} else if (stair_active_ && status.state == GantryState::Holding && holding_since_ns_.has_value() &&
+		} 
+		else if (stair_active_ && status.state == GantryState::Holding && holding_since_ns_.has_value() &&
 			state.time_ns >= *holding_since_ns_ &&
-			state.time_ns - *holding_since_ns_ >= 3000000000ULL) {
+			state.time_ns - *holding_since_ns_ >= 3000000000ULL) 
+		{
 			switch (status.phase) {
 			case GantryPhase::RaiseAll:   request = GantryRequest::RaiseFront; break;
 			case GantryPhase::RaiseFront: request = GantryRequest::RaiseRear; break;
@@ -283,9 +293,11 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	}
 	gantry_.Update(state, request, {}, enabled, out, true);
 	out.block_manual = status.OwnsAxes();
-	if (request != GantryRequest::None) {
+
+	if (request != GantryRequest::None) 
+	{
 		stair_active_ = status.phase == RequestedPhase(request) &&
-			(status.state == GantryState::Moving || status.state == GantryState::Holding);
+		(status.state == GantryState::Moving || status.state == GantryState::Holding);
 		holding_since_ns_.reset();
 	}
 	if (request != GantryRequest::None && !next_stair_up_ && !stair_active_) {
@@ -407,7 +419,7 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 			chassis_.Reset();
 			for (auto& pid : wheel_pid_) pid.Reset();
 		}
-	} else if (config_.follow.enabled) {
+	} else if (config_.follow.enabled && state.head_control == HeadControl::Gimbal) {
 		/*
 		 * Only the IMU cascade holds the head in the world frame; in encoder
 		 * mode the gimbal holds the joint angle itself, so rotating the chassis
@@ -430,7 +442,7 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 	/* ---轮速计算--- */
 	chassis_.Update(chassis_cmd, head_yaw, head_valid, state.dt_s, wheels_);
 	const float rpm_per_rad_s = RpmPerRadPerSecond();
-    if (targets_.chassis.x != 0.0F || targets_.chassis.y != 0.0F || targets_.chassis.z != 0.0F || targets_.gimbal.yaw != 0.0F) {
+    if (targets_.chassis.x != 0.0F || targets_.chassis.y != 0.0F || targets_.chassis.z != 0.0F || (state.head_control == HeadControl::Gimbal && targets_.gimbal.yaw != 0.0F)) {
 		wheels_coasting_ = false;
 	}
 	/*每个轮子速度环PID计算*/
@@ -448,6 +460,18 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		out.command[slot] = wheel_pid_[i].Step(wheels_.motor_rpm[i], measured_rpm, state.dt_s);
 	}
 	/*YAW电机的STEP*/
+	if (state.head_control == HeadControl::Slide && !descending && !stair_active_) {
+		slide_.Update(state, targets_.gimbal.slide_pitch, targets_.gimbal.yaw, out);
+	} else {
+		slide_.Reset();
+	}
+	if (state.head_control != HeadControl::Gimbal) {
+		gimbal_.Stop();
+		trigger_.Reset();
+		vision_mode_ = -1;
+		out.enable = true;
+		return;
+	}
 	if (gimbal_slot_ != kNoSlot)
     {
 		if (gimbal_.Update(targets_.gimbal, yaw_motor, state.imu,state.dt_s, gimbal_torque_))

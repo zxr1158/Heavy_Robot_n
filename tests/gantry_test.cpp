@@ -494,6 +494,10 @@ void CheckConsole()
 	CommandTarget target{&lift, 1U, &role, 1U};
 	Check(command::ParseLine("t 0 1", &target, 1U, Limits{}, error) == Action::Error &&
 		lift.torque_nm == 0.0F, "manual motor command must not drive a lift slot");
+	const MotorRole slide_role = MotorRole::Gantry;
+	CommandTarget slide_target{&lift, 1U, &slide_role, 1U};
+	Check(command::ParseLine("t 0 1", &slide_target, 1U, Limits{}, error) == Action::Error &&
+		lift.torque_nm == 0.0F, "manual motor command must not bypass slide synchronization");
 	Check(command::ParseLine("gantry status", nullptr, 0, Limits{}, error) ==
 		Action::GantryStatus, "console must retain gantry diagnostics");
 }

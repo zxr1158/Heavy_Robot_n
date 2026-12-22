@@ -225,6 +225,7 @@ void CyclicWorker::Run()
 	std::size_t yaw_slot = kMaxJoints;
 	std::size_t pitch_board = master_.slave_count();
 	std::size_t pitch_slot = kMaxJoints;
+	HeadSelector head_selector;
 	std::uint32_t vision_sequence = 0U;
 	bool control_was_on = false;
 	bool remote_was_enabled = false;
@@ -370,6 +371,17 @@ void CyclicWorker::Run()
 		}
 		/*--------------*/
 
+		HeadControl head_control = HeadControl::Waiting;
+		if (pitch_board < master_.slave_count()) {
+			const auto& upper = master_.instance(pitch_board);
+			const auto& link = channels[pitch_board].status();
+			// Both upper friction wheels share CAN1.
+			head_control = head_selector.Update(robot_states[pitch_board],
+				upper.motor_roles, upper.motor_role_count,
+				link.fresh && (link.can_ready & (1U << 1U)),
+				control_config_.robot.remote.deadband);
+		}
+
 		/* Pick up the console's manual commands for this cycle. */
 		bool control_on = control_was_on;
 		if (shared_.mutex.try_lock()) 
@@ -422,6 +434,7 @@ void CyclicWorker::Run()
 			RobotState& state = robot_states[s];
 			MotorOutput& output = motor_outputs[s];
 			state.control_on = control_on;
+			state.head_control = head_control;
 
 			if (stopping || controls_[s] == nullptr) {
 				output = MotorOutput{};
@@ -494,7 +507,8 @@ void CyclicWorker::Run()
 				// The CAN encoder also visits bindings outside a reduced active slot count.
 				const auto count = std::min(output.command.size(), instance.motor_role_count);
 				for (std::size_t m = 0; m < count; ++m) {
-					if (!IsGantryMotor(instance.motor_roles[m])) {
+					if (!IsGantryMotor(instance.motor_roles[m]) &&
+					    instance.motor_roles[m] != MotorRole::Gantry) {
 						continue;
 					}
 					if (!remote_enabled || use_manual) {
@@ -553,6 +567,7 @@ void CyclicWorker::Run()
 						: nullptr;
 				if (robot != nullptr) {
 					shared_.gantry_status = robot->GetGantryStatus();
+					shared_.slide_status = robot->GetSlideStatus();
 				}
 
 				if (!control_on) {

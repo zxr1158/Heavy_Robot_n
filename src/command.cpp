@@ -129,6 +129,9 @@ Action CheckAndStore(const MotorCommand& command, unsigned int slave,
 	if (target.roles && motor < target.role_count && IsGantryMotor(target.roles[motor])) {
 		return Reject(error, "lift axes use the remote switch");
 	}
+	if (target.roles && motor < target.role_count && target.roles[motor] == hr::MotorRole::Gantry) {
+		return Reject(error, "pickup slide motors require paired control");
+	}
 	if (!std::isfinite(command.torque_nm)) {
 		return Reject(error, "command must be finite");
 	}

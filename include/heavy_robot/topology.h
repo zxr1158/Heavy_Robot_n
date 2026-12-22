@@ -35,7 +35,7 @@ inline constexpr const char* kBoard1MotorNames[] = {
 	"DM3507-0", "DM3507-1",     // Locks
 	"CubeMars-0", "CubeMars-1", // Rear lifts
 	"C620-C-0", "C620-C-1", "C620-C-2", "C620-C-3", // Chassis
-	"C620-G-0", "C620-G-1", "C620-G-2", "C620-G-3", // CAN1 C620 group
+	"C610-Y-0", "C610-Y-1", "C620-X-0", "C620-X-1", // Head pickup slide
 	"C620-L-0", "C620-L-1"      // Front lifts
 };
 

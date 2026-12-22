@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "heavy_robot/gateway/board_layout.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
+
+int main()
+{
+	using namespace hr;
+	using namespace hr::gateway;
+	constexpr MotorBinding bindings[] = {
+		{0U, MotorProtocol::C610, 1U, 1U, 0x201U, kC610Range},
+		{1U, MotorProtocol::C620, 1U, 2U, 0x202U, kC620Range},
+		{2U, MotorProtocol::C610, 1U, 5U, 0x205U, kC610Range},
+		{3U, MotorProtocol::C610, 1U, 8U, 0x208U, kC610Range},
+	};
+	MotorBus bus;
+	bus.Configure(bindings, 4U, 4U);
+	MotorOutput out{};
+	out.enable = true;
+	out.command_count = 4U;
+	out.command = {12.0F, 10.0F, -12.0F, -1.25F};
+	CanBatch batch{};
+	bus.Encode(out, true, true, true, 1U, batch);
+	CHECK(batch.count[1] == 2U);
+	const auto& low = batch.frames[1][0];
+	const auto& high = batch.frames[1][1];
+	CHECK(low.id == 0x200U && low.dlc == 8U && low.flags == 0U);
+	CHECK(high.id == 0x1FFU && high.dlc == 8U && high.flags == 0U);
+	const std::uint8_t first[8] = {0x27, 0x10, 0x20, 0x00};
+	const std::uint8_t second[8] = {0xD8, 0xF0, 0, 0, 0, 0, 0xFB, 0x1E};
+	CHECK(std::memcmp(low.data, first, 8U) == 0);
+	CHECK(std::memcmp(high.data, second, 8U) == 0);
+	out.inhibited.set(2);
+	bus.Encode(out, true, true, true, 2U, batch);
+	CHECK(high.data[0] == 0 && high.data[1] == 0 && high.data[6] == 0xFB);
+	out.enable = false;
+	bus.Encode(out, true, false, true, 3U, batch);
+	const std::uint8_t zero[8]{};
+	CHECK(batch.count[1] == 2U && std::memcmp(low.data, zero, 8U) == 0);
+	CHECK(std::memcmp(high.data, zero, 8U) == 0);
+
+	wire::Tx tx{};
+	RobotState state{};
+	tx.can_count[1] = 2U;
+	CanFrame feedback{0x208U, 8U, 0U, {0x1F, 0xFF, 0xFF, 0xC4, 0xF6, 0x3C, 1, 2}};
+	EncodeRecord(feedback, tx.can[1][0]);
+	EncodeRecord({0x202U, 8U, 0U, {0, 0, 0, 0, 0x20, 0}}, tx.can[1][1]);
+	bus.Update(tx, true, 10U, state);
+	const auto& joint = state.joints[3];
+	constexpr float tau = 6.283185307F;
+	CHECK(joint.valid && joint.sample_count == 1U);
+	CHECK(std::fabs(joint.vel_rad_s + tau) < 1e-5F);
+	CHECK(std::fabs(joint.pos_rad - tau * 8191 / 8192) < 1e-5F);
+	CHECK(joint.torque_nm == -2.5F && state.joints[1].torque_nm == 10.0F);
+
+	feedback.data[0] = feedback.data[1] = 0U;
+	EncodeRecord(feedback, tx.can[1][0]);
+	bus.Update(tx, true, 20U, state);
+	CHECK(std::fabs(joint.pos_total_rad - tau) < 1e-5F);
+	tx.can[1][0].dlc = 7U;
+	bus.Update(tx, true, 30U, state);
+	CHECK(joint.sample_count == 2U && joint.feedback_time_ns == 20U);
+	return 0;
+}

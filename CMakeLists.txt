@@ -42,6 +42,7 @@ add_library(heavy_robot_core STATIC
   src/module/friction.cpp
   src/module/trigger.cpp
   src/module/gantry.cpp
+  src/module/head_slide.cpp
   src/module/heading_follow.cpp
   # task/: decides what the robot should do from the reported state
   src/task/remote_task.cpp
@@ -87,6 +88,14 @@ target_compile_options(heavy_robot PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(head_slide_test tests/head_slide_test.cpp)
+  target_link_libraries(head_slide_test PRIVATE heavy_robot_core)
+  add_test(NAME head_slide_test COMMAND head_slide_test)
+
+  add_executable(motor_bus_test tests/motor_bus_test.cpp)
+  target_link_libraries(motor_bus_test PRIVATE heavy_robot_core)
+  add_test(NAME motor_bus_test COMMAND motor_bus_test)
+
   add_executable(imu_test tests/imu_test.cpp)
   target_link_libraries(imu_test PRIVATE heavy_robot_core)
   add_test(NAME imu_test COMMAND imu_test)

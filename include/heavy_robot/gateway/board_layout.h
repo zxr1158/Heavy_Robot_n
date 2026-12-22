@@ -27,7 +27,11 @@ inline constexpr MotorRange kDm4310Range{3.14F, 30.0F, 20.0F};
 inline constexpr MotorRange kDm4340Range{3.14F, 30.0F, 28.0F};
 inline constexpr MotorRange kDm3507Range{3.14F, 30.0F, 5.0F};
 inline constexpr MotorRange kCubeMarsRange{12.5F, 50.0F, 65.0F};
-/* C620 commands are currents; the drive range is not used. */
+/* DJI commands are currents. Example for a current-controlled slot:
+ * {1U, MotorProtocol::C610, 1U, 5U, 0x205U, kC610Range},
+ * IDs must be unique across C610 and C620 on the same CAN channel.
+ */
+inline constexpr MotorRange kC610Range{};
 inline constexpr MotorRange kC620Range{};
 
 /*
@@ -47,7 +51,7 @@ inline constexpr std::array<MotorBinding, 3> kUpperBindings{{
  *   slots 2..3    DM3507 locks, CAN3 control 0x02/0x03
  *   slots 4..5    CubeMars rear lifts, CAN2 and CAN3 control 0x01
  *   slots 6..9    C620 chassis wheels, CAN0 IDs 1..4
- *   slots 10..13  C620-G group, CAN1 IDs 1..4
+ *   slots 10..13  CAN1 slide: C610 Y IDs 1..2, C620 X IDs 3..4
  *   slots 14..15  C620 front lifts, CAN3 IDs 1..2
  */
 inline constexpr std::array<MotorBinding, 16> kLowerBindings{{
@@ -55,14 +59,14 @@ inline constexpr std::array<MotorBinding, 16> kLowerBindings{{
 	{1U, MotorProtocol::DmMit, 2U, 0x03U, 0x13U, kDm4310Range},
 	{2U, MotorProtocol::DmMit, 3U, 0x02U, 0x12U, kDm3507Range},
 	{3U, MotorProtocol::DmMit, 3U, 0x03U, 0x13U, kDm3507Range},
-	{4U, MotorProtocol::CubeMarsMit, 1U, 0x01U, 0x00U, kCubeMarsRange},
-	{5U, MotorProtocol::CubeMarsMit, 3U, 0x01U, 0x00U, kCubeMarsRange},
+	{4U, MotorProtocol::CubeMarsMit, 0U, 0x01U, 0x00U, kCubeMarsRange},
+	{5U, MotorProtocol::CubeMarsMit, 1U, 0x01U, 0x00U, kCubeMarsRange},
 	{6U, MotorProtocol::C620, 0U, 1U, 0x201U, kC620Range},
 	{7U, MotorProtocol::C620, 0U, 2U, 0x202U, kC620Range},
 	{8U, MotorProtocol::C620, 0U, 3U, 0x203U, kC620Range},
 	{9U, MotorProtocol::C620, 0U, 4U, 0x204U, kC620Range},
-	{10U, MotorProtocol::C620, 1U, 1U, 0x201U, kC620Range},
-	{11U, MotorProtocol::C620, 1U, 2U, 0x202U, kC620Range},
+	{10U, MotorProtocol::C610, 1U, 1U, 0x201U, kC610Range},
+	{11U, MotorProtocol::C610, 1U, 2U, 0x202U, kC610Range},
 	{12U, MotorProtocol::C620, 1U, 3U, 0x203U, kC620Range},
 	{13U, MotorProtocol::C620, 1U, 4U, 0x204U, kC620Range},
 	{14U, MotorProtocol::C620, 3U, 1U, 0x201U, kC620Range},

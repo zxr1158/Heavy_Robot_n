@@ -39,6 +39,7 @@
 #include "heavy_robot/module/gimbal.h"
 #include "heavy_robot/module/heading_follow.h"
 #include "heavy_robot/module/trigger.h"
+#include "heavy_robot/module/head_slide.h"
 #include "heavy_robot/task/remote_task.h"
 
 namespace hr {
@@ -65,6 +66,7 @@ struct RobotControlConfig {
 	float wheel_current_limit_a = 20.0F;
 	float wheel_integral_limit_a = 10.0F;
 	GantryConfig gantry{};
+	HeadSlideConfig slide{};
 };
 
 class RobotControl final : public BoardControl {
@@ -76,6 +78,7 @@ public:
 	void Step(const RobotState& state, MotorOutput& out) override;
 
 	bool Armed() const override { return task_.armed(); }
+	const HeadSlideStatus& GetSlideStatus() const { return slide_.Status(); }
 	const GantryStatus& GetGantryStatus() const { return gantry_.Status(); }
 
 	/* Drive-board diagnostics; not part of the shared BoardControl face. */
@@ -139,6 +142,7 @@ private:
 	Gimbal gimbal_{};
 	Trigger trigger_{};
 	Gantry gantry_{};
+	HeadSlide slide_{};
 	HeadingFollow follow_{};
 	std::array<Pid, kChassisWheelCount> wheel_pid_{};
 	TaskOutput targets_{};

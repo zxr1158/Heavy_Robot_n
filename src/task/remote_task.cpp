@@ -25,7 +25,8 @@ float ApplyDeadband(float value, float deadband)
 bool IsZero(const TaskOutput& out)
 {
 	return out.chassis.x == 0.0F && out.chassis.y == 0.0F &&
-	       out.chassis.z == 0.0F && out.gimbal.yaw == 0.0F;
+	       out.chassis.z == 0.0F && out.gimbal.yaw == 0.0F &&
+	       out.gimbal.slide_pitch == 0.0F;
 }
 
 } // namespace
@@ -55,6 +56,9 @@ void RemoteTask::Update(const RobotState& state, TaskOutput& out)
 	candidate.chassis.y =ApplyDeadband(state.remote.chassis_x, config_.deadband);
 	candidate.chassis.z = 0.0F;
 	candidate.gimbal.yaw =ApplyDeadband(state.remote.gimbal_yaw, config_.deadband);
+	if (state.head_control == HeadControl::Slide) {
+		candidate.gimbal.slide_pitch = ApplyDeadband(state.remote.left_y, config_.deadband);
+	}
 	/* The feed wheel follows the switch; the Trigger module caps its speed. */
 	candidate.trigger =state.remote.left_switch == config_.trigger_position;
 	if (!armed_) {if (!IsZero(candidate)) {return;}

@@ -16,10 +16,19 @@ constexpr float kDmVelCodeHalf = 2047.0F;
 constexpr float kDmTorCodeHalf = 2047.0F;
 constexpr float kCubeMarsPosCode = 65535.0F;
 constexpr float kCubeMarsCode = 4095.0F;
-constexpr float kC620PosCode = 8192.0F;
-constexpr float kC620CurrentCode = 16384.0F;
-constexpr float kC620CurrentLimitA = 20.0F;
-constexpr std::uint16_t kC620BroadcastId = 0x200U;
+constexpr float kDjiPosCode = 8192.0F;
+constexpr std::array<std::uint16_t, 2> kDjiGroupIds{0x200U, 0x1FFU};
+
+struct CurrentScale {
+	float limit_a;
+	float counts_per_a;
+};
+
+constexpr CurrentScale DjiScale(MotorProtocol protocol)
+{
+	return protocol == MotorProtocol::C610 ? CurrentScale{10.0F, 1000.0F}
+					      : CurrentScale{20.0F, 16384.0F / 20.0F};
+}
 
 constexpr std::uint64_t kFeedbackTimeoutNs =
 	static_cast<std::uint64_t>(wire::kFeedbackTimeoutMs) * 1000000ULL;
@@ -86,10 +95,16 @@ void MotorBus::Configure(const MotorBinding* bindings, std::size_t count,
 	binding_count_ = std::min(count, bindings_.size());
 	slot_limit_ = std::min(slot_limit, wire::kMaxMotorSlots);
 	for (std::size_t i = 0U; i < binding_count_; ++i) {
-		bindings_[i] = bindings[i];
-		if (bindings[i].slot < slots_.size()) {
-			slots_[bindings[i].slot].protocol =
-				bindings[i].protocol;
+		const auto& binding = bindings[i];
+		if ((binding.protocol == MotorProtocol::C610 ||
+		     binding.protocol == MotorProtocol::C620) &&
+		    (binding.control_id < 1U || binding.control_id > 8U ||
+		     binding.feedback_id != 0x200U + binding.control_id)) {
+			continue;
+		}
+		bindings_[i] = binding;
+		if (binding.slot < slots_.size()) {
+			slots_[binding.slot].protocol = binding.protocol;
 		}
 	}
 }
@@ -132,11 +147,12 @@ void MotorBus::DecodeFrame(std::uint8_t channel, const CanFrame& frame,
 			}
 			DecodeCubeMars(binding, frame, slot);
 			break;
+		case MotorProtocol::C610:
 		case MotorProtocol::C620:
 			if (frame.dlc < 8U) {
 				return;
 			}
-			DecodeC620(binding, frame, slot);
+			DecodeDjiCurrent(binding, frame, slot);
 			break;
 		case MotorProtocol::None:
 		default:
@@ -243,13 +259,9 @@ void MotorBus::DecodeCubeMars(const MotorBinding& binding,
 	slot.torque = torque;
 }
 
-void MotorBus::DecodeC620(const MotorBinding& binding, const CanFrame& frame,
+void MotorBus::DecodeDjiCurrent(const MotorBinding& binding, const CanFrame& frame,
 			  SlotState& slot)
 {
-	(void)binding;
-	if (frame.dlc < 8U) {
-		return;
-	}
 	const std::uint8_t* d = frame.data;
 	const std::uint16_t pos_raw =
 		static_cast<std::uint16_t>((d[0] << 8) | d[1]);
@@ -259,7 +271,7 @@ void MotorBus::DecodeC620(const MotorBinding& binding, const CanFrame& frame,
 		(d[4] << 8) | d[5]);
 
 	const float pos = static_cast<float>(pos_raw) *
-			  (kTwoPi / kC620PosCode);
+			  (kTwoPi / kDjiPosCode);
 
 	if (slot.seen) {
 		float delta = pos - slot.pos_prev;
@@ -276,9 +288,9 @@ void MotorBus::DecodeC620(const MotorBinding& binding, const CanFrame& frame,
 	slot.pos_prev = pos;
 	slot.pos_rad = pos;
 	slot.vel_rad_s = static_cast<float>(rpm_raw) * (kTwoPi / 60.0F);
-	/* C620 has no torque feedback: this word is the torque current. */
-	slot.torque = static_cast<float>(current_raw) *
-		      (kC620CurrentLimitA / kC620CurrentCode);
+	/* Assume feedback uses the command scale (C610: 1 mA/count). */
+	slot.torque = static_cast<float>(current_raw) /
+		      DjiScale(binding.protocol).counts_per_a;
 }
 
 void MotorBus::Update(const wire::Tx& tx, bool new_snapshot,
@@ -321,8 +333,7 @@ void MotorBus::Encode(const MotorOutput& output, bool operational,
 		return;
 	}
 
-	std::array<std::array<std::uint8_t, 8>, wire::kCanChannels> c620{};
-	std::array<bool, wire::kCanChannels> c620_used{};
+	CanFrame groups[wire::kCanChannels][kDjiGroupIds.size()]{};
 
 	for (std::size_t i = 0U; i < binding_count_; ++i) {
 		const MotorBinding& binding = bindings_[i];
@@ -405,29 +416,20 @@ void MotorBus::Encode(const MotorOutput& output, bool operational,
 			batch.Add(binding.channel, frame);
 			break;
 		}
+		case MotorProtocol::C610:
 		case MotorProtocol::C620: {
-			if (binding.control_id < 1U ||
-			    binding.control_id > 4U) {
-				break;
-			}
-			const float limited =
-				Clamp(value, -kC620CurrentLimitA,
-				      kC620CurrentLimitA);
-			const std::int16_t current = static_cast<std::int16_t>(
-				limited *
-				(kC620CurrentCode / kC620CurrentLimitA));
-			const std::size_t index =
-				static_cast<std::size_t>(binding.control_id - 1U);
-
-			c620[binding.channel][index * 2U] =
-				static_cast<std::uint8_t>(
-					static_cast<std::uint16_t>(current) >>
-					8);
-			c620[binding.channel][index * 2U + 1U] =
-				static_cast<std::uint8_t>(
-					static_cast<std::uint16_t>(current) &
-					0xFFU);
-			c620_used[binding.channel] = true;
+			const auto scale = DjiScale(binding.protocol);
+			const float limited = Clamp(value, -scale.limit_a, scale.limit_a);
+			const auto current = static_cast<std::int16_t>(
+				limited * scale.counts_per_a);
+			const auto word = static_cast<std::uint16_t>(current);
+			const std::size_t index = binding.control_id - 1U;
+			auto& frame = groups[binding.channel][index / 4U];
+			frame.id = kDjiGroupIds[index / 4U];
+			frame.dlc = 8U;
+			const std::size_t offset = 2U * (index % 4U);
+			frame.data[offset] = static_cast<std::uint8_t>(word >> 8);
+			frame.data[offset + 1U] = static_cast<std::uint8_t>(word);
 			break;
 		}
 		case MotorProtocol::None:
@@ -436,18 +438,13 @@ void MotorBus::Encode(const MotorOutput& output, bool operational,
 		}
 	}
 
-	/* One 0x200 broadcast per channel; unbound IDs stay at zero. */
-	for (std::uint8_t channel = 0U; channel < wire::kCanChannels;
-	     ++channel) {
-		if (!c620_used[channel]) {
-			continue;
+	/* C610 and C620 share each broadcast. Unbound words stay zero. */
+	for (std::uint8_t channel = 0U; channel < wire::kCanChannels; ++channel) {
+		for (const auto& frame : groups[channel]) {
+			if (frame.dlc != 0U) {
+				batch.Add(channel, frame);
+			}
 		}
-		CanFrame frame;
-
-		frame.id = kC620BroadcastId;
-		frame.dlc = 8U;
-		std::memcpy(frame.data, c620[channel].data(), 8U);
-		batch.Add(channel, frame);
 	}
 }
 

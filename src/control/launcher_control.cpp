@@ -66,6 +66,10 @@ void LauncherControl::Step(const RobotState& state, MotorOutput& out)
 	if (!state.control_on || !state.operational || !state.link_up || !state.robot_enabled ||
 	    !state.remote.valid || !(state.dt_s > 0.0F)) {Reset();return;}
 
+	if (state.head_control != HeadControl::Gimbal) {
+		Reset();
+		return;
+	}
     /* --- 摩擦轮 ---*/
 	bool friction_running = false;
 	for (std::size_t i = 0U; i < friction_count_; ++i) {
