@@ -41,6 +41,9 @@ hr::ControlConfig MakeControlConfig(const hr::Options& options)
 	for (auto& axis : config.robot.slide.axes) {
 		axis.current_limit_a = std::min(axis.current_limit_a, front_limit);
 	}
+	for (auto& motor : config.robot.latch.motors) {
+		motor.limit_nm = std::min(motor.limit_nm, std::min(options.limits.torque_nm, hr::kDm3507Range.t_max));
+	}
 	const float rear_limit = std::min(options.limits.torque_nm, hr::kCubeMarsRange.t_max);
 	for (std::size_t i = 0; i < hr::kGantryAxes; ++i) {
 		auto& axis = config.robot.gantry.axes[i];
@@ -385,11 +388,15 @@ void Application::ConsoleLoop()
 			{
 				GantryStatus status;
 				HeadSlideStatus slide;
+				LatchStatus latch;
 				{
 					std::lock_guard<std::mutex> lock(shared_.mutex);
 					status = shared_.gantry_status;
 					slide = shared_.slide_status;
+					latch = shared_.latch_status;
 				}
+				std::cout << "latch state=" << LatchStateName(latch.state)
+					  << " fault=" << LatchFaultName(latch.fault) << '\n';
 				std::cout << "pickup slide configured=" << slide.configured
 					  << " armed=" << slide.armed
 					  << " sync_fault=" << slide.sync_fault

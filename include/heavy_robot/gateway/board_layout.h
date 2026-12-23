@@ -65,12 +65,12 @@ inline constexpr std::array<MotorBinding, 16> kLowerBindings{{
 	{7U, MotorProtocol::C620, 0U, 2U, 0x202U, kC620Range},
 	{8U, MotorProtocol::C620, 0U, 3U, 0x203U, kC620Range},
 	{9U, MotorProtocol::C620, 0U, 4U, 0x204U, kC620Range},
-	{10U, MotorProtocol::C610, 1U, 1U, 0x201U, kC610Range},
-	{11U, MotorProtocol::C610, 1U, 2U, 0x202U, kC610Range},
-	{12U, MotorProtocol::C620, 1U, 3U, 0x203U, kC620Range},
-	{13U, MotorProtocol::C620, 1U, 4U, 0x204U, kC620Range},
-	{14U, MotorProtocol::C620, 3U, 1U, 0x201U, kC620Range},
-	{15U, MotorProtocol::C620, 3U, 2U, 0x202U, kC620Range},
+	{10U, MotorProtocol::C610, 1U, 1U, 0x203U, kC610Range},
+	{11U, MotorProtocol::C610, 1U, 2U, 0x204U, kC610Range},
+	{12U, MotorProtocol::C620, 3U, 3U, 0x201U, kC620Range},
+	{13U, MotorProtocol::C620, 3U, 4U, 0x202U, kC620Range},
+	{14U, MotorProtocol::C620, 1U, 1U, 0x201U, kC620Range},
+	{15U, MotorProtocol::C620, 1U, 2U, 0x202U, kC620Range},
 }};
 
 } // namespace hr

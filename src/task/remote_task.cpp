@@ -60,7 +60,8 @@ void RemoteTask::Update(const RobotState& state, TaskOutput& out)
 		candidate.gimbal.slide_pitch = ApplyDeadband(state.remote.left_y, config_.deadband);
 	}
 	/* The feed wheel follows the switch; the Trigger module caps its speed. */
-	candidate.trigger =state.remote.left_switch == config_.trigger_position;
+	candidate.trigger = state.head_control == HeadControl::Gimbal &&
+			    state.remote.left_switch == config_.trigger_position;
 	if (!armed_) {if (!IsZero(candidate)) {return;}
 		armed_ = true;
 	}

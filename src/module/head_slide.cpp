@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include "heavy_robot/module/head_slide.h"
+#include "heavy_robot/sensors/dr16.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,9 +34,14 @@ HeadControl HeadSelector::Update(const RobotState& upper, const MotorRole* roles
 		 HeadControl::Slide : HeadControl::Waiting);
 	if (requested != mode_) {
 		mode_ = HeadControl::Waiting;
+		// Do not carry held pickup switches over into firing controls.
+		if (requested == HeadControl::Gimbal && pickup_active_ &&
+		    (upper.remote.stop_switch != sensors::kDr16SwMid ||
+		     upper.remote.left_switch != sensors::kDr16SwMid)) return mode_;
 		if (upper.remote.valid && std::fabs(upper.remote.gimbal_yaw) <= deadband &&
 		    std::fabs(upper.remote.left_y) <= deadband) {
 			mode_ = requested;
+			if (mode_ != HeadControl::Waiting) pickup_active_ = mode_ == HeadControl::Slide;
 		}
 	}
 	return mode_;

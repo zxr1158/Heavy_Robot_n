@@ -22,6 +22,7 @@
 #include "heavy_robot/profile.h"
 #include "heavy_robot/snapshot.h"
 #include "heavy_robot/module/head_slide.h"
+#include "heavy_robot/module/head_latch.h"
 
 namespace hr {
 
@@ -32,6 +33,7 @@ struct SharedState {
 	std::array<SlaveSnapshot, kMaxSlaves> snapshots{};
 	GantryStatus gantry_status{};
 	HeadSlideStatus slide_status{};
+	LatchStatus latch_status{};
 };
 
 } // namespace hr

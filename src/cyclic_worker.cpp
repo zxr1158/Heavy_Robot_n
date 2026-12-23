@@ -568,6 +568,7 @@ void CyclicWorker::Run()
 				if (robot != nullptr) {
 					shared_.gantry_status = robot->GetGantryStatus();
 					shared_.slide_status = robot->GetSlideStatus();
+					shared_.latch_status = robot->GetLatchStatus();
 				}
 
 				if (!control_on) {

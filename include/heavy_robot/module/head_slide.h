@@ -16,6 +16,7 @@ private:
 	std::uint64_t observing_since_ = 0;
 	bool observing_ = false;
 	bool wheel_seen_ = false;
+	bool pickup_active_ = false;
 	HeadControl mode_ = HeadControl::Waiting;
 };
 

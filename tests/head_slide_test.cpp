@@ -206,6 +206,13 @@ int main()
 	step();
 	CHECK(stopped());
 	upper.remote.left_y = 0;
+	upper.remote.stop_switch = 1;
+	upper.remote.left_switch = 3;
+	CHECK(select_mode() == HeadControl::Waiting);
+	upper.remote.stop_switch = 3;
+	upper.remote.left_switch = 1;
+	CHECK(select_mode() == HeadControl::Waiting);
+	upper.remote.left_switch = 3;
 	CHECK(select_mode() == HeadControl::Gimbal);
 	upper.time_ns += 1000000000;
 	CHECK(select_mode() == HeadControl::Gimbal);

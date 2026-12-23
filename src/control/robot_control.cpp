@@ -77,6 +77,7 @@ void RobotControl::Configure(const RobotControlConfig& config,
 	if (gantry_counts[0] != kGantryGroupAxes || gantry_counts[1] != kGantryGroupAxes) {
 		gantry_slots.fill(kNoSlot);
 	}
+	latch_.Configure(config_.latch, roles_.data(), role_count_);
 	slide_.Configure(config_.slide, roles_.data(), role_count_);
 	gantry_ = Gantry(config_.gantry, gantry_slots);
 	lift_slots_ = gantry_slots;
@@ -133,6 +134,7 @@ void RobotControl::ResetMotion()
 {
 	chassis_.Reset();
 	slide_.Reset();
+	latch_.Reset();
 	gimbal_.Stop();
 	trigger_.Reset();
 	for (Pid& pid : wheel_pid_) 
@@ -461,9 +463,11 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 	}
 	/*YAW电机的STEP*/
 	if (state.head_control == HeadControl::Slide && !descending && !stair_active_) {
+		latch_.Update(state, out);
 		slide_.Update(state, targets_.gimbal.slide_pitch, targets_.gimbal.yaw, out);
 	} else {
 		slide_.Reset();
+		latch_.Reset();
 	}
 	if (state.head_control != HeadControl::Gimbal) {
 		gimbal_.Stop();

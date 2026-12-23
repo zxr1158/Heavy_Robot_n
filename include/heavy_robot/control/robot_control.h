@@ -40,6 +40,7 @@
 #include "heavy_robot/module/heading_follow.h"
 #include "heavy_robot/module/trigger.h"
 #include "heavy_robot/module/head_slide.h"
+#include "heavy_robot/module/head_latch.h"
 #include "heavy_robot/task/remote_task.h"
 
 namespace hr {
@@ -67,6 +68,7 @@ struct RobotControlConfig {
 	float wheel_integral_limit_a = 10.0F;
 	GantryConfig gantry{};
 	HeadSlideConfig slide{};
+	LatchConfig latch{};
 };
 
 class RobotControl final : public BoardControl {
@@ -78,6 +80,7 @@ public:
 	void Step(const RobotState& state, MotorOutput& out) override;
 
 	bool Armed() const override { return task_.armed(); }
+	const LatchStatus& GetLatchStatus() const { return latch_.Status(); }
 	const HeadSlideStatus& GetSlideStatus() const { return slide_.Status(); }
 	const GantryStatus& GetGantryStatus() const { return gantry_.Status(); }
 
@@ -143,6 +146,7 @@ private:
 	Trigger trigger_{};
 	Gantry gantry_{};
 	HeadSlide slide_{};
+	HeadLatch latch_{};
 	HeadingFollow follow_{};
 	std::array<Pid, kChassisWheelCount> wheel_pid_{};
 	TaskOutput targets_{};
