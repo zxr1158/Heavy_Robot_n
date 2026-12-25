@@ -18,7 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "heavy_robot/process_data.h"
+#include "heavy_robot/ethercat/process_data.h"
 
 namespace hr {
 
@@ -201,21 +201,11 @@ struct MotorOutput {
 	std::array<float, kMaxJoints> command{};
 	std::size_t command_count = 0U; /* slots the controller may drive */
 	bool enable = false;
-	bool block_manual = false; /* keep this board's output under automatic control */
 	std::bitset<kMaxJoints> inhibited{}; /* send neutral commands, including for drives without feedback */
 	std::bitset<kMaxJoints> dm_enable_request{}; /* explicit enable while centred in bench mode */
 	/* 控制器内部经滤波后实际用于闭环的速度反馈，rad/s；仅部分角色填充。 */
 	std::array<float, kMaxJoints> filtered_vel_rad_s{};
 	std::bitset<kMaxJoints> filtered_vel_valid{};
-};
-
-/*
- * One manual console command word per slot. It is not part of the PDO any
- * more: the gateway takes CAN frames, so the wire layer translates this word
- * into the slot's protocol frame. The unit follows the slot's MotorRole.
- */
-struct MotorCommand {
-	float torque_nm = 0.0F;
 };
 
 } // namespace hr

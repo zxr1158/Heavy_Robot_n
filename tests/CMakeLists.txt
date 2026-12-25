@@ -1,0 +1,6 @@
+foreach(test IN ITEMS config gantry head_latch head_slide imu motor_bus remote_wheel)
+  add_executable(${test}_test ${test}_test.cpp)
+  target_link_libraries(${test}_test PRIVATE heavy_robot_core)
+  add_test(NAME ${test}_test COMMAND ${test}_test)
+endforeach()
+target_compile_options(gantry_test PRIVATE -Wall -Wextra -Wpedantic)

@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "heavy_robot/algorithm/mecanum.h"
-#include "heavy_robot/command.h"
+#include "heavy_robot/ethercat/topology.h"
 #include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/module/friction.h"
 #include "heavy_robot/module/gantry.h"
@@ -478,28 +478,6 @@ void CheckFaults()
 	      "a fault hold must reject a new climb");
 	interrupted.Step(GantryRequest::Retreat);
 	interrupted.WaitUntil(GantryState::Holding, GantryPhase::Retreat);
-}
-
-void CheckConsole()
-{
-	std::string error;
-	for (const char* line : {"gantry raise_all", "gantry raise_front", "gantry raise_rear",
-		"gantry lower_all", "gantry lower_front", "gantry lower_rear", "gantry zero",
-		"gantry retreat", "gantry stop", "gantry release", "gantry support 128"}) {
-		Check(command::ParseLine(line, nullptr, 0, Limits{}, error) == Action::Error,
-			"console must reject gantry control");
-	}
-	MotorCommand lift{};
-	const MotorRole role = MotorRole::LiftFront;
-	CommandTarget target{&lift, 1U, &role, 1U};
-	Check(command::ParseLine("t 0 1", &target, 1U, Limits{}, error) == Action::Error &&
-		lift.torque_nm == 0.0F, "manual motor command must not drive a lift slot");
-	const MotorRole slide_role = MotorRole::Gantry;
-	CommandTarget slide_target{&lift, 1U, &slide_role, 1U};
-	Check(command::ParseLine("t 0 1", &slide_target, 1U, Limits{}, error) == Action::Error &&
-		lift.torque_nm == 0.0F, "manual motor command must not bypass slide synchronization");
-	Check(command::ParseLine("gantry status", nullptr, 0, Limits{}, error) ==
-		Action::GantryStatus, "console must retain gantry diagnostics");
 }
 
 void CheckRobotControlOwnership()
@@ -1601,7 +1579,6 @@ int main()
 	CheckActiveAxisArrival();
 	CheckRearIndependentLoops();
 	CheckFaults();
-	CheckConsole();
 	CheckRobotControlOwnership();
 	CheckChassisAfterGantryFault();
 	CheckHeadFrameChassis();

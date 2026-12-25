@@ -14,7 +14,7 @@
 #include <cstdint>
 
 #include "heavy_robot/model/robot_state.h"
-#include "heavy_robot/process_data.h"
+#include "heavy_robot/ethercat/process_data.h"
 #include "heavy_robot/sensors/dr16.h"
 
 namespace hr::sensors {

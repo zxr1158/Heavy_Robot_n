@@ -4,7 +4,7 @@
 
 #include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/sensors/remote.h"
-#include "heavy_robot/topology.h"
+#include "heavy_robot/ethercat/topology.h"
 
 using namespace hr;
 

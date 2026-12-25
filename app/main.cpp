@@ -2,28 +2,21 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <string>
 
-#include "heavy_robot/application.h"
-#include "heavy_robot/config.h"
+#include "heavy_robot/runtime/application.h"
+#include "heavy_robot/config/config.h"
 
-int main(int argc, char** argv)
+int main(int argc, char**)
 {
-	hr::Options options;
-	std::string error;
-
-	switch (hr::ParseOptions(argc, argv, options, error)) {
-	case hr::ParseResult::Help:
-		hr::PrintUsage(argv[0], options);
-		return EXIT_SUCCESS;
-	case hr::ParseResult::Error:
-		std::fprintf(stderr, "ERROR: %s\n", error.c_str());
-		hr::PrintUsage(argv[0], options);
+	if (argc != 1) {
+		std::fprintf(stderr, "No arguments supported. Edit Options in config.h and rebuild.\n");
 		return EXIT_FAILURE;
-	case hr::ParseResult::Ok:
-		break;
 	}
-
+	const hr::Options options{};
+	if (!hr::ValidOptions(options)) {
+		std::fprintf(stderr, "Invalid defaults in config.h\n");
+		return EXIT_FAILURE;
+	}
 	hr::Application application(options);
 
 	return application.Run();

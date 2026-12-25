@@ -294,7 +294,6 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 			request = SearchEdge(state);
 	}
 	gantry_.Update(state, request, {}, enabled, out, true);
-	out.block_manual = status.OwnsAxes();
 
 	if (request != GantryRequest::None) 
 	{

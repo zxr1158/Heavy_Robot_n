@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "Heavy_Robot Linux",
-      "compileCommands": "${workspaceFolder}/compile_commands.json",
+      "compileCommands": "${workspaceFolder}/build-simple/compile_commands.json",
       "includePath": [
         "${workspaceFolder}/include",
         "/usr/local/include",

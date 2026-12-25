@@ -10,7 +10,6 @@ namespace hr {
 void HeadJog::Update(const RobotState& s, unsigned slot, float limit, MotorOutput& out)
 {
 	out = {};
-	out.block_manual = true;
 	out.inhibited.set();
 	out.command_count = s.joint_count;
 	const auto& r = s.remote;

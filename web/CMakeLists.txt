@@ -1,0 +1,5 @@
+set(TELEMETRY_PAGE "${CMAKE_CURRENT_SOURCE_DIR}/telemetry.html")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TELEMETRY_PAGE}")
+file(READ "${TELEMETRY_PAGE}" TELEMETRY_PAGE_HTML)
+configure_file(telemetry_page.cpp.in generated/telemetry_page.cpp @ONLY)
+target_sources(heavy_robot_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/telemetry_page.cpp")

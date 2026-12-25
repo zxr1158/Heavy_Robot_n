@@ -21,7 +21,7 @@
 
 #include "heavy_robot/estimation/attitude.h"
 #include "heavy_robot/model/robot_state.h"
-#include "heavy_robot/process_data.h"
+#include "heavy_robot/ethercat/process_data.h"
 
 namespace hr::sensors {
 

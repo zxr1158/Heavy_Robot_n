@@ -10,7 +10,7 @@
 
 #include <cstdint>
 
-#include "heavy_robot/process_data.h"
+#include "heavy_robot/ethercat/process_data.h"
 
 namespace hr::gateway {
 

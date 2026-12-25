@@ -2,4 +2,4 @@ build/
 .cache/
 compile_commands.json
 /Heavy_Robot-HPM5E31/
-/dust-adapter/
+/build-*/

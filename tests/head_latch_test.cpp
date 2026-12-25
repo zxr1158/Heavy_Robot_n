@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "heavy_robot/control/robot_control.h"
-#include "heavy_robot/topology.h"
+#include "heavy_robot/ethercat/topology.h"
 #include "heavy_robot/module/head_jog.h"
 #include "heavy_robot/sensors/dr16.h"
-#include "heavy_robot/config.h"
+#include "heavy_robot/config/config.h"
 #include "heavy_robot/gateway/slave_channel.h"
 #include <cstdio>
 
@@ -13,14 +13,11 @@ int main()
 {
 	using namespace hr;
 	using namespace hr::sensors;
-	// Check the actual -J M2 path through the lower board PDO, including off cycles.
+	// Check the actual M2 jog path through the lower board PDO, including off cycles.
 	{
-		char program[] = "heavy_robot", c[] = "-c", period[] = "600", j[] = "-J", m[] = "M2";
-		char* argv[] = {program, c, period, j, m, nullptr};
 		Options opts{};
-		std::string error;
-		CHECK(ParseOptions(5, argv, opts, error) == ParseResult::Ok);
-		CHECK(opts.head_test_slot == 2 && opts.cycle_us == 600);
+		opts.head_test_slot = 2;
+		CHECK(ValidOptions(opts));
 		const auto& board = kTopology[1];
 		gateway::SlaveChannel channel;
 		channel.Configure(board.bindings, board.binding_count, board.motor_count, board.sensor_source);
@@ -179,7 +176,7 @@ int main()
 	CHECK(out.command[3] == 2.0F);
 	step(kDr16SwUp);
 	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Contact);
-	// A lower -t limit starts the hold earlier. An emergency stop cancels it.
+	// A lower torque limit starts the hold earlier. An emergency stop cancels it.
 	cfg.latch.single_limit_nm = 0.20F;
 	drive.Configure(cfg, kBoard1MotorRoles, kBoard1MotorRoleCount);
 	b.pos_rad = 0.12F;
@@ -302,7 +299,7 @@ int main()
 		}
 		CHECK(pulse(kDr16SwUp, 1) == 0);
 		arm();
-		CHECK(pulse(kDr16SwUp, 1) == cap && out.enable && out.block_manual);
+		CHECK(pulse(kDr16SwUp, 1) == cap && out.enable);
 		for (unsigned i = 0; i < state.joint_count; ++i)
 			if (i != slot) CHECK(out.inhibited[i] && out.command[i] == 0);
 		if (slot == 11 || slot == 13) {

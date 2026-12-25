@@ -1,84 +1,42 @@
 # Heavy_Robot
 
+RoboMaster 比赛用车的 C++17 IgH EtherCAT 主站。发射机构仅用于比赛。
+
 ```bash
+./build.sh
 sudo systemctl start ethercat
-sudo ./build/heavy_robot -c 600 #常用
-sudo ./build/heavy_robot -c 1000 -a 2 -p 80 -w 8080
+sudo ./build-simple/heavy_robot
 ```
 
-
-本工程用于 AGV 运载小车。发射机构仅用于运送货物，通过向货物施力使其移动。拨盘用于筛选货物。
-
-基于 `Master/` 的 **C++17 重构版 IgH EtherCAT 主站**。核心的 PDO 收发、从站配置、
-控制台命令、状态打印和 CAN 间隔统计已经迁移；Web 遥测保留 `/api/state`、
-`/api/events` 接口和一个最小仪表盘。
-
-> 与 `Master/` 的分工：`Master/` 是旧的 C 语言参考实现，PDO 仍是 256 字节的
-> 结构化命令/反馈块。现在的从站（`dust-adapter`）只转发原始 CAN 帧，因此本工程
-> 改用 **272 B Rx / 384 B Tx** 的帧槽格式，并新增 `gateway/`、`sensors/`、
-> `estimation/` 三层，在主站侧完成原来固件里的拆包与姿态解算。
+程序按编译时配置启动，不读取标准输入。终端只保留 **Ctrl+C** 退出。收到停机信号后，周期线程继续发送 100 个周期的零命令，再结束运行。
 
 ## 目录结构
 
-```
-Heavy_Robot/
-├── CMakeLists.txt
-├── build.sh
-├── README.md
-├── app/
-│   └── main.cpp                 # 入口：解析参数，启动 Application
-├── include/heavy_robot/         # 公共接口（头文件）
-│   ├── process_data.h           # 与从站固件共享的 PDO 线格式（272/384 字节）
-│   ├── profile.h                # 产品描述与 PDO 映射对象
-│   ├── topology.h               # 现场拓扑：名称、角色、绑定的 CAN 布局
-│   ├── config.h                 # 命令行参数与限幅
-│   ├── can_timing.h             # 单电机 CAN 间隔统计
-│   ├── snapshot.h               # 主站/从站快照
-│   ├── shared_state.h           # 跨线程共享状态
-│   ├── command.h                # 控制台命令解析与状态格式化
-│   ├── ethercat_master.h        # IgH 主站封装
-│   ├── can_capture.h            # CAN 间隔分位数采集
-│   ├── cyclic_worker.h          # 实时周期线程
-│   ├── print_worker.h           # 状态打印线程
-│   ├── telemetry.h              # 只读 HTTP/SSE 遥测
-│   ├── application.h            # 应用编排
-│   ├── model/                   # 与总线无关的数据模型（JointState 等）
-│   ├── gateway/                 # ★ 主站侧拆包/组包：只有这里懂 CAN
-│   │   ├── board_layout.h       #   电机 ↔ CAN 通道/ID 的接线表
-│   │   ├── frame.h              #   16 字节 CAN 帧槽的编解码
-│   │   ├── gateway_link.h       #   快照序号 / ack / 命令序号的握手
-│   │   ├── motor_bus.h          #   DM / CubeMars / C620 协议
-│   │   └── slave_channel.h      #   单块板 = 握手 + 电机 + 传感器
-│   ├── sensors/                 # ★ 主站侧拆包：原始字节 → 物理量
-│   │   ├── dr16.h               #   18 字节 DR16 帧
-│   │   ├── remote.h             #   DR16 → RemoteState（摇杆/拨杆映射）
-│   │   └── imu.h                #   14 字节 IMU 采样 → 加速度/角速度
-│   ├── estimation/              # ★ 主站侧计算：姿态解算
-│   │   └── attitude.h           #   四元数 ESKF（移植自固件）
-│   ├── algorithm/               # 与机器人无关的数学（PID、麦轮）
-│   ├── module/                  # 机构层：底盘、云台、拨弹、抬升
-│   ├── task/                    # 任务层：遥控指令 → 机构目标
-│   └── control/                 # 控制层：每块板一个 BoardControl
-└── src/                         # 实现，目录与 include 一一对应
-    ├── gateway/                 #   frame / gateway_link / motor_bus /
-    │                            #   slave_channel
-    ├── sensors/                 #   dr16 / remote / imu
-    ├── estimation/              #   attitude
-    ├── algorithm/  module/  task/  control/
-    ├── profile.cpp  config.cpp  command.cpp
-    ├── ethercat_master.cpp  can_capture.cpp
-    ├── cyclic_worker.cpp  print_worker.cpp  telemetry.cpp
-    └── application.cpp
-```
+根目录的 CMakeLists.txt 负责全局编译选项和子目录入口。各目录自行列出源文件，模块通过 `target_sources` 加入 `heavy_robot_core`。头文件按相同用途放在 `include/heavy_robot/` 下。
+
+| 目录 | 用途 |
+| --- | --- |
+| `app/` | 主程序入口 |
+| `src/config/` | 默认参数校验 |
+| `src/runtime/` | 程序启停、实时周期和共享快照 |
+| `src/ethercat/` | IgH 主站、从站配置、拓扑和 PDO 格式 |
+| `src/gateway/` | 网关握手、CAN 帧和电机协议 |
+| `src/sensors/`、`src/estimation/` | 传感器解码和姿态估计 |
+| `src/algorithm/`、`src/module/` | 通用算法和各机构控制 |
+| `src/task/`、`src/control/` | 遥控任务和板级控制 |
+| `src/diagnostics/` | 状态打印、CAN 统计和遥测服务 |
+| `web/` | 遥测页面和嵌入模板 |
+| `ipc/` | 视觉共享内存和独立测试 |
+| `tests/` | 主站离线测试 |
 
 ## 分层
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │ 编排层        application.cpp / main.cpp                     │
-│               启停顺序、信号、控制台、线程装配                 │
+│               启停顺序、信号、线程装配                         │
 ├──────────────────────────────────────────────────────────────┤
-│ 消费层        command.cpp（控制台）                           │
+│ 消费层        status.cpp（状态格式化）                           │
 │               print_worker.cpp（状态打印 + 分位数）           │
 │               telemetry.cpp（HTTP/SSE）                      │
 ├──────────────────────────────────────────────────────────────┤
@@ -99,35 +57,16 @@ Heavy_Robot/
 └──────────────────────────────────────────────────────────────┘
 ```
 
-关键约束与 `Master/` 相同：
+关键约束：
 
 - 实时线程**不阻塞、不分配、不打印**，共享状态只用 `try_lock`。
 - 传输层只搬 272 字节 Rx / 384 字节 Tx 原始镜像；CAN 帧的含义只在
   `gateway/`、`sensors/` 中解释。
-- 控制台命令在副本上解析，最后一次加锁提交。
 - 从站未到 OP 或收到停机信号时，自动下发零力矩/零电流命令。
-
-## 与 Master 的模块对应
-
-| Master | Heavy_Robot |
-| --- | --- |
-| `src/igh_master.c` 的 IgH 配置 | `src/ethercat_master.cpp` |
-| `src/igh_master.c` 的周期线程 | `src/cyclic_worker.cpp` |
-| `src/igh_master.c` 的打印线程 | `src/print_worker.cpp` |
-| `src/igh_master.c` 的 main/控制台 | `src/application.cpp` + `app/main.cpp` |
-| `src/slave_profile.c` | `src/profile.cpp` |
-| `src/master_comman.c` | `src/command.cpp` |
-| `src/web_telemetry.c` | `src/telemetry.cpp` |
-| `include/Ecat_Data_Process.h` | `include/heavy_robot/process_data.h` |
-| `include/can_timing.h` | `include/heavy_robot/can_timing.h` |
-| 固件 `Device/Motor/*` 的 CAN 协议 | `include/heavy_robot/gateway/motor_bus.h` |
-| 固件 `Device/DR16/decode_dr16.c` | `include/heavy_robot/sensors/dr16.h` |
-| 固件 `src/robot_task.c` 的遥控映射 | `include/heavy_robot/sensors/remote.h` |
-| 固件 `Algorithm/Attitude/attitude_eskf.c` | `include/heavy_robot/estimation/attitude.h` |
 
 ## 主站侧拆包与网关握手
 
-从站（`dust-adapter`）现在只做 EtherCAT ↔ CAN 的搬运，不再解析电机协议或传感器。
+从站网关只做 EtherCAT ↔ CAN 的搬运，不再解析电机协议或传感器。
 主站每周期与它交换两个固定长度的过程映像：
 
 | 方向 | 长度 | 内容 |
@@ -178,63 +117,27 @@ Heavy_Robot/
 IgH 不在默认路径时：
 
 ```bash
-cmake -S . -B build -DECRT_INCLUDE_DIR=/path/include -DETHERCAT_LIBRARY=/path/libethercat.so
-cmake --build build -j
+cmake -S . -B build-simple -DECRT_INCLUDE_DIR=/path/include -DETHERCAT_LIBRARY=/path/libethercat.so
+cmake --build build-simple -j
 ```
 
-## 运行
+## 默认参数
 
-需要 root（或 `CAP_NET_RAW`），并先启动 IgH 服务（`/dev/EtherCAT0` 存在）：
+修改 [config.h](include/heavy_robot/config/config.h) 中的 `Options` 和 `Limits` 后重新执行 `./build.sh`。启动时带任何额外参数都会报错退出。检查配置时可运行 `ctest --test-dir build-simple --output-on-failure`。
 
-参数与 `Master/` 基本一致：
-
-| 参数 | 含义 | 默认 |
+| 字段 | 含义 | 默认 |
 | --- | --- | --- |
-| `-c` | PDO 周期（us） | 800 |
-| `-n` | 每个从站启用的电机数 | 18（受拓扑限制：上板 3、下板 16，即全部接线电机） |
-| `-P` | 状态打印周期（ms） | 500 |
-| `-L` | 周期状态和 CAN 统计的日志路径，追加写入 | 启动终端 |
-| `-t` | 允许的最大力矩（N·m） | 2.0 |
-| `-A` | 允许的最大 C620 电流（A） | 20.0 |
-| `-a` | 周期线程绑核 | 不绑核 |
-| `-p` | 周期线程 SCHED_FIFO 优先级 | 80 |
-| `-d` | 打印/遥测显示的从站数，0 为全部 | 0 |
-| `-w` | HTTP 遥测端口（仅 127.0.0.1），0 关闭 | 8080 |
-| `-W` | 遥测推送周期（ms） | 10（100 Hz） |
-| `-s` | CAN 间隔统计窗口（秒），0 关闭 | 120 |
+| `cycle_us` | PDO 周期（微秒） | 600 |
+| `motor_count` | 每个从站的电机槽数上限 | 全部接线槽 |
+| `cpu`、`priority` | 实时线程绑核、优先级 | -1（不绑核）、80 |
+| `print_enabled`、`print_ms` | 周期状态输出开关、间隔（毫秒） | true、500 |
+| `status_log_path` | 状态和 CAN 统计的追加日志路径 | 空，输出到终端 |
+| `display_slaves` | 打印和遥测显示的从站数 | 0，显示全部 |
+| `web_port`、`web_period_ms` | 遥测端口和推送周期（毫秒） | 8080、10 |
+| `capture_s` | CAN 统计窗口（秒） | 120 |
+| `limits.torque_nm`、`limits.current_a` | 力矩和电流上限 | 20 N·m、20 A |
 
-> `-n` 是**全局**上限，不是“每个板随便取几个”。上板会被拓扑截成 3；下板的
-> 触发、yaw、锁止、抬升、底盘、龙门架分别在槽 0–15，所以完整控制要 16。
-> `-n` 设得太小时，被隐藏的槽对控制环来说就是“无反馈”，对应电机命令会保持 0，
-> 启动时会打印 `WARNING: ... control for hidden slots stays zero`。
-
-控制台命令：
-
-| 命令 | 作用 |
-| --- | --- |
-| `t <slave> <motor> <value>` | 手动给 MIT 槽力矩（N·m）或 C620 槽电流（A）；单从站时可省略 `<slave>` |
-| `z [<slave>]` | 清零全部电机，或某一块板 |
-| `ctl on\|off` | 打开/关闭上层控制环（启动时默认 on）；关闭后由控制台手动命令接管 |
-| `p on\|off` | 打开/关闭周期状态打印 |
-| `h` | 帮助 |
-| `q` | 清零后退出 |
-
-### 用两个 Bash 查看控制台和周期状态
-
-在第一个 Bash 启动主站。这个终端继续接收命令，并显示 `gantry status` 的回复、命令拒绝信息和 `All slaves operational`。
-
-```bash
-touch "$HOME/heavy_robot-status.log"
-sudo ./build/heavy_robot -L "$HOME/heavy_robot-status.log"
-```
-
-在第二个 Bash 查看从站、电机和控制状态。
-
-```bash
-tail -n 40 -F "$HOME/heavy_robot-status.log"
-```
-
-`p on` 和 `p off` 控制周期状态是否写入所选输出。CAN 统计也写入 `-L` 指定的日志。
+`web_port` 或 `capture_s` 设为 0 可分别关闭遥测或统计。降低 `motor_count` 会使超出范围的电机失去反馈。限幅沿用原有规则，底盘和摩擦轮仅在 `current_limit_set` 为真且电流值为正时覆盖模块默认值，云台和俯仰对应 `torque_limit_set`。
 
 ### DR16 侧拨轮控制底盘旋转
 
@@ -246,11 +149,11 @@ tail -n 40 -F "$HOME/heavy_robot-status.log"
 
 进入 Slide 且遥控使能后，云台会自动运动。请先确认车尾方向的旋转路径、线束余量和俯仰间隙。Yaw 沿较短路径转到编码器 −1.093 rad，Pitch 保持编码器 −0.193 rad。两轴使用 Slide 专用的 `pickup_encoder_rad`，不改变普通云台零点。两轴目标分别按 1 和 0.4 rad/s 渐变，各自要求对应 DM 电机反馈已使能且不超过 10 ms。左摇杆仍只控制滑轨。进入 Waiting 时停止保持，切换到 Gimbal 时恢复正常云台控制。
 
-临时测试可加 `-U`（与 `-J` 互斥）。两侧按各自方向跟随同一速度目标，仍记录零点和偏差，关闭偏差修正、降速与偏差停机。遥控回中、急停、电流限幅及反馈保护保持有效。其他机构仍按常规模式运行。退出后不带 `-U` 启动即可恢复同步。
+临时测试可设 `unsynced_slide = true`（要求 `head_test_slot = 0`）。两侧按各自方向跟随同一速度目标，仍记录零点和偏差，关闭偏差修正、降速与偏差停机。遥控回中、急停、电流限幅及反馈保护保持有效。其他机构仍按常规模式运行。设回 false 并重新编译即可恢复同步。
 
-正常启动（不加 `-J`）进入 Slide 模式后，左摇杆上下控制 Y 轴 M10/M11，左右控制 X 轴 M12/M13。两组方向均为 `{+1, -1}`。上板检测到摩擦轮反馈后会选择 Gimbal 模式，滑轨不响应遥控。
+正常启动（`head_test_slot = 0`）进入 Slide 模式后，左摇杆上下控制 Y 轴 M10/M11，左右控制 X 轴 M12/M13。两组方向均为 `{+1, -1}`。上板检测到摩擦轮反馈后会选择 Gimbal 模式，滑轨不响应遥控。
 
-启动前先机械对齐两侧。程序启动后，四台电机首次同时反馈有效且静止时，各自记录当前位置为相对行程零点，无需打开遥控。用 `gantry status` 查看 `pickup slide` 的 `zeroed`。回中、模式切换和反馈恢复均不会重设零点。两轴可同时动作，Y 轴满杆转速 150 rad/s，X 轴满杆转速 135 rad/s，加速度 450 rad/s²。回中后对应轴电流清零。Y 轴每台限幅 ±5 A，X 轴每台限幅 ±10 A，同时受 `-A` 限制。
+启动前先机械对齐两侧。程序启动后，四台电机首次同时反馈有效且静止时，各自记录当前位置为相对行程零点，无需打开遥控。回中、模式切换和反馈恢复均不会重设零点。两轴可同时动作，Y 轴满杆转速 150 rad/s，X 轴满杆转速 135 rad/s，加速度 450 rad/s²。回中后对应轴电流清零。Y 轴每台限幅 ±5 A，X 轴每台限幅 ±10 A，同时受 `limits.current_a` 限制。
 
 四台电机均须有 10 ms 内的有效反馈。任一台反馈异常则两轴停机，恢复后须摇杆回中且电机静止。按电机轴相对行程计算同步误差，超过各轴死区（Y 轴 0.10 rad，X 轴 0.05 rad）时按超出量的 12 倍修正速度（每侧最多 20 rad/s），Y 轴达到 30 rad、X 轴达到 6 rad 时对应轴速度上限减半。Y 轴达到 70 rad 或 X 轴达到 15 rad 时两轴停机并锁定故障。
 
@@ -258,22 +161,22 @@ tail -n 40 -F "$HOME/heavy_robot-status.log"
 
 正常启动进入 Slide 后，HeadLatch 仅使用下板 M3（DM3507-1，CAN3 ID 3），M2 无需在线。S2 保持中档，左摇杆回中，S1 回中等待 M3 反馈已使能。S1 从中档拨到上档触发一次，动作中回中会继续执行，S1 下档急停。到位后重新回中再拨上，切换到另一端。启动、急停恢复、重新进入 Slide 或 M3 反馈恢复后，首次拨上只请求上锁。即使启动时已超过上锁阈值，触发后仍会执行完整力矩周期。确认后再回中拨上才会松开。
 
-按单圈位置 `pos` 判断，松开要求 `pos < -0.900 rad`，上锁要求 `pos > 0.050 rad`，等于阈值时均未到位。低于 −1.310 rad 仍触发行程保护。上锁为正、松开为负，从 0.05 N·m 开始，每 10 ms 增加 0.05 N·m，达到指令限幅（2 N·m，同时受 `-t` 限制）后保持 2 s，然后撤力并用新的反馈判断位置。未到位报 contact，不自动重试。动作中反馈超过 10 ms、驱动失能或异常、越界或总时长达到 4 s 都会停机。用 `gantry status` 查看 latch 状态和故障。退出 Slide 时停止锁扣控制。
+按单圈位置 `pos` 判断，松开要求 `pos < -0.900 rad`，上锁要求 `pos > 0.050 rad`，等于阈值时均未到位。低于 −1.310 rad 仍触发行程保护。上锁为正、松开为负，从 0.05 N·m 开始，每 10 ms 增加 0.05 N·m，达到指令限幅（2 N·m，同时受 `limits.torque_nm` 限制）后保持 2 s，然后撤力并用新的反馈判断位置。未到位报 contact，不自动重试。动作中反馈超过 10 ms、驱动失能或异常、越界或总时长达到 4 s 都会停机。退出 Slide 时停止锁扣控制。
 
 ### Head 单电机点动
 
 仅用于独立支撑的台架。此模式下其他电机指令全部归零，包括龙门架支撑力矩。先核对驱动器 MIT 量程与程序一致，并确认两侧可以独立运动。
 
-启动参数四选一，`-J M11`（C610-Y-1）、`-J M13`（C620-X-1）、`-J M2`（DM3507-0）、`-J M3`（DM3507-1）。滑轨点动不执行双侧同步，请先确认机构允许单侧运动。不加该参数时使用正常控制。测试期间不运行常规控制器，控制台手动电机命令也不生效。
+在 `head_test_slot` 中选择 11、13、2 或 3，对应 M11、M13、M2、M3。滑轨点动不执行双侧同步，请先确认机构允许单侧运动。测试期间不运行常规控制器。恢复正常控制时设回 0 并重新编译。
 
 1. 两拨杆置中，左摇杆回中。M2、M3 测试仅向所选电机请求使能（首次无反馈或收到失能反馈时，最多每 50 ms 一次）。保持回中，等监控页显示“已使能”且 ID 与所选电机一致，再操作 S1。失能或反馈超时立即撤销力矩并要求重新回中。若驱动报告故障或 ID 不符，程序不自动清故障。排除原因并恢复正常反馈后，将 S1 置下档，再回中。
 2. 保持 S2 中档，S1 从中档拨到上档，再轻推左摇杆上下点动。电机方向依机构安装而定。
-3. M2、M3 闭锁点动指令限幅 ±2.00 N·m（同时受 `-t` 限制），不按角度、转速或持续时间自动停止。2.00 N·m 超过 DM-J3507-2EC 的额定力矩，仅用于短时点动。遇阻时立即松杆，力矩指令限幅不检测堵转。M11、M13 滑轨点动限幅 ±0.30 A（同时受 `-A` 限制），达到 200 ms、偏移 0.10 rad 或速度 1 rad/s 时切断。所有点动模式在反馈超过 10 ms 或遥控失效时取消输出。
+3. M2、M3 闭锁点动指令限幅 ±2.00 N·m（同时受 `limits.torque_nm` 限制），不按角度、转速或持续时间自动停止。2.00 N·m 超过 DM-J3507-2EC 的额定力矩，仅用于短时点动。遇阻时立即松杆，力矩指令限幅不检测堵转。M11、M13 滑轨点动限幅 ±0.30 A（同时受 `limits.current_a` 限制），达到 200 ms、偏移 0.10 rad 或速度 1 rad/s 时切断。所有点动模式在反馈超过 10 ms 或遥控失效时取消输出。
 4. 闭锁电机正常点动时 S1 可保持上档，左摇杆回中停稳后再反向推杆。直接反向会停止输出，须先回中。触发保护、急停或滑轨点动结束后，须将 S1 和左摇杆回中后重新使能。观察所选电机的 `total`、`vel`、`tor`，出现 NO RX 时先排查通信。
 
 ### 龙门架上下台阶
 
-启动前将机构置于已知零姿态。主站收到四个升降轴的新鲜反馈，且四轴速度的绝对值连续 0.2 s 都在 10 mm/s 以内后，将当前位置记为零点。确认零点后龙门架会自动将四轴抬升至 `GantryConfig::zero_raise_mm`（默认 20 mm）并保持；若确认零点时遥控或运动许可尚未使能（例如 DR16 未连接、S1 处于停止档或自动控制关闭），零点会保留，等待许可恢复后自动开始抬升。速度阈值、稳定时间和各动作的绝对目标高度由 [GantryConfig](include/heavy_robot/module/gantry.h) 设置，四个升降轴各使用独立的 `speed_gains` 速度环。
+启动前将机构置于已知零姿态。主站收到四个升降轴的新鲜反馈，且四轴速度的绝对值连续 0.2 s 都在 10 mm/s 以内后，将当前位置记为零点。确认零点后龙门架会自动将四轴抬升至 `GantryConfig::zero_raise_mm`（默认 20 mm）并保持；若确认零点时遥控或运动许可尚未使能（例如 DR16 未连接、S1 处于停止档），零点会保留，等待许可恢复后自动开始抬升。速度阈值、稳定时间和各动作的绝对目标高度由 [GantryConfig](include/heavy_robot/module/gantry.h) 设置，四个升降轴各使用独立的 `speed_gains` 速度环。
 
 遥控掉线会立即切断升降输出，机构可能因自重下落。遥控重新连接并使能后，若零点仍有效、无故障且四轴反馈连续稳定 0.2 s，龙门架会从实测高度自动抬至原零点以上 20 mm。重连不会重新标零或续跑中断的楼梯动作。若任一轴高于目标加到位容差（默认共 21.5 mm）、超出行程或同组偏差达到停机阈值，本次自动抬升取消。仅切换急停拨杆不会触发重连抬升。
 
@@ -290,7 +193,7 @@ tail -n 40 -F "$HOME/heavy_robot-status.log"
 
 [DescentConfig](include/heavy_robot/control/robot_control.h) 中的速度、阈值、确认次数及每组 15 s 搜索超时均为待实车标定的初值。力矩符号只用于推断卸载，无法直接测量离地间隙。搜索超时或轮速反馈异常时停车，遥测“下楼”显示原因，排查后重新触发 S2。升降反馈失效沿用龙门架故障处理。
 
-控制台仅保留 `gantry status` 查看配置、零点、阶段、故障和各轴反馈。遥控失能会中止楼梯流程并切断升降输出。反馈丢失导致零点失效时，应在已知零姿态重启后重新标零。
+遥控失能会中止楼梯流程并切断升降输出。反馈丢失导致零点失效时，应在已知零姿态重启后重新标零。
 
 ### 遥测页面
 
@@ -322,7 +225,7 @@ IgH 本身允许在总线上没有从站时完成 activate 和周期收发。机
 1. **activate 之前**先检查扫描结果：响应的从站数量少于拓扑表条目数时，直接
    `refusing to activate`，不会下发任何过程数据。
 2. **activate 之后**等待拓扑表中的每个从站都进入 OP，最多 5 秒：
-   - 全部进入 OP：打印 `All slaves operational`，继续启动控制台和遥测。
+   - 全部进入 OP：打印 `All slaves operational`，继续启动遥测。
    - 超时（链路未接、从站固件未运行、alias/position 或 VID/PID 不匹配、PDO 配置被拒）：
      打印每个从站的 `valid / link_up / slaves / al_state`，关闭线程并以 `EXIT_FAILURE` 退出。
 3. **启动完成后再掉出 OP**：继续运行并自动下发零 MIT 命令，方便恢复和观察；
@@ -339,7 +242,7 @@ ecrt_master_receive / ecrt_domain_process
         │              ├─ MotorBus::Update（4×4 CAN 帧 → JointState）
         │              └─ RemoteDecoder / ImuDecoder → ESKF → ImuState
         │
-        ├─► task/ → module/ → control/ 或控制台 manual → MotorOutput
+        ├─► task/ → module/ → control/ → MotorOutput
         │
         └─► SlaveChannel::Frame
                ├─ GatewayLink::Fill（命令序号递增、回 ack）
@@ -361,7 +264,6 @@ shared.snapshots ◄── 发布 state/output/gateway/link/原始镜像/timing
 - 周期线程（绝对时间唤醒、抖动/超时统计、OP 丢失清零、停机零命令）。
 - 从站网关的 272 B / 384 B PDO、快照 ack 握手、命令序号递增。
 - 主站侧拆包：DM / CubeMars / C620 电机，DR16 遥控，IMU，姿态 ESKF。
-- `t/z/p/ctl/h/q` 命令解析、限幅校验、单从站简写。
 - 状态打印、CAN 间隔统计、P50/P90/P99/P99.9/max 分位数。
 - 只读遥测：`/`（16+3 电机、REMOTE、IMU 的实时面板、可选电机的实时曲线）、`/api/state`、`/api/events`。
 - 启动门禁：所有配置从站必须在 5 秒内进入 OP，否则拒绝运行。

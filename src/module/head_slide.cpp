@@ -162,7 +162,7 @@ void HeadSlide::Update(const RobotState& state, float pitch, float yaw, MotorOut
 		const auto& a = config_.axes[i];
 		const float stick = a.stick_sign * (a.input == SlideInput::Pitch ? pitch : yaw);
 		auto& base = reference_speed_[i];
-		// Keep real errors visible while bypassing both slowdown and trim in -U.
+		// Keep real errors visible while bypassing both slowdown and trim in unsynced_slide.
 		const float error = config_.sync_enabled ? status_.error_rad[i] : 0.0F;
 		const float limit = a.speed_rad_s * (std::fabs(error) >= a.slow_rad ? 0.5F : 1.0F);
 		const float requested = std::clamp(stick, -1.0F, 1.0F) * limit;

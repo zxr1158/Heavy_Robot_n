@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include "heavy_robot/control/control_config.h"
-#include "heavy_robot/topology.h"
+#include "heavy_robot/ethercat/topology.h"
 
 #include <algorithm>
 #include <cmath>
@@ -126,7 +126,7 @@ int main()
 		CHECK(drive.GetSlideStatus().error_rad[1] == 0);
 	}
 
-	// -U retains skew telemetry but applies neither trim nor slowdown nor skew stop.
+	// unsynced_slide retains skew telemetry but applies neither trim nor slowdown nor skew stop.
 	{
 		HeadSlideConfig cfg{};
 		cfg.sync_enabled = false;
