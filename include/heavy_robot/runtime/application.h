@@ -10,14 +10,11 @@
 #define HEAVY_ROBOT_APPLICATION_H_
 
 #include <atomic>
-#include <fstream>
 #include <memory>
 
-#include "heavy_robot/diagnostics/can_capture.h"
 #include "heavy_robot/config/config.h"
 #include "heavy_robot/runtime/cyclic_worker.h"
 #include "heavy_robot/ethercat/ethercat_master.h"
-#include "heavy_robot/diagnostics/print_worker.h"
 #include "heavy_robot/runtime/shared_state.h"
 #include "heavy_robot/diagnostics/telemetry.h"
 
@@ -54,13 +51,9 @@ private:
 	Options options_;
 	EcatMaster master_;
 	SharedState shared_;
-	CaptureManager captures_;
 
 	std::atomic<bool> stop_requested_{false};
 	CyclicWorker cyclic_;
-	std::ofstream status_log_;
-	std::ostream& status_output_;
-	PrintWorker printer_;
 	TelemetryServer telemetry_;
 	/* Shared memory with the vision process; null when setup failed. */
 	std::unique_ptr<ipc::Mailbox> vision_mailbox_;

@@ -14,7 +14,6 @@
 #include <pthread.h>
 #include <sched.h>
 
-#include "heavy_robot/diagnostics/can_capture.h"
 #include "heavy_robot/module/head_jog.h"
 #include "heavy_robot/control/launcher_control.h"
 #include "heavy_robot/control/robot_control.h"
@@ -59,12 +58,11 @@ std::int64_t TimespecDiffNs(const struct timespec& later,
 namespace hr {
 
 CyclicWorker::CyclicWorker(EcatMaster& master, SharedState& shared,
-			   CaptureManager& captures, const Options& options,
+			   const Options& options,
 			   std::atomic<bool>& stop_requested,
 			   const ControlConfig& control_config)
 	: master_(master),
 	  shared_(shared),
-	  captures_(captures),
 	  options_(options),
 	  stop_requested_(stop_requested),
 	  control_config_(control_config)
@@ -202,8 +200,6 @@ void* CyclicWorker::ThreadMain(void* context)
 void CyclicWorker::Run()
 {
 	const std::uint64_t cycle_ns =static_cast<std::uint64_t>(options_.cycle_us) * 1000ULL;
-	alignas(8) std::array<std::array<std::uint8_t, kMaxPdoBytes>,kMaxSlaves> rx_local{};
-	alignas(8) std::array<std::array<std::uint8_t, kMaxPdoBytes>,kMaxSlaves> tx_local{};
 	std::array<std::array<CanTiming, wire::kMaxMotorSlots>, kMaxSlaves> timing_local{};
 	std::array<RobotState, kMaxSlaves> robot_states{};
 	std::array<MotorOutput, kMaxSlaves> motor_outputs{};
@@ -284,21 +280,13 @@ void CyclicWorker::Run()
 			EcatMaster::SlaveRuntime& runtime = master_.runtime(s);
 			wire::Tx tx{};
 			std::memcpy(&tx,master_.domain_data() + runtime.tx_offset,sizeof(tx));
-			std::memcpy(tx_local[s].data(), &tx, sizeof(tx));
 
 			RobotState& state = robot_states[s];
 
 			channels[s].Update(tx, now_ns, state);/*拆包现场*/
 
-			for (std::size_t m = 0U; m < runtime.motor_count; ++m)
-		    {
-				CanTiming& timing = timing_local[s][m];
-				const std::uint64_t before = timing.updates;
-				timing.Sample(state.joints[m].sample_count,now_ns);
-				if (timing.updates != before)
-			    {
-					captures_.Record(s, m, timing.last_interval_ns,now_ns, options_);
-				}
+			for (std::size_t m = 0U; m < runtime.motor_count; ++m) {
+				timing_local[s][m].Sample(state.joints[m].sample_count, now_ns);
 			}
 		}
 
@@ -494,7 +482,6 @@ void CyclicWorker::Run()
 					  !stopping, send_commands || (s == drive_board && remote_disabled_now), now_ns,rx);
 			if (options_.head_test_slot && s == drive_board && (send_commands || remote_disabled_now))
 				jog_pdo = rx;
-			std::memcpy(rx_local[s].data(), &rx, sizeof(rx));
 			std::memcpy(master_.domain_data() + runtime.rx_offset,&rx, sizeof(rx));
 		}
 
@@ -518,16 +505,6 @@ void CyclicWorker::Run()
 				snapshot.link = base_link;
 				snapshot.link.al_state =
 					runtime.state.al_state;
-				std::memcpy(snapshot.tx.data(),
-					    tx_local[s].data(),
-					    sizeof(wire::Tx));
-				snapshot.tx_bytes =
-					static_cast<std::uint32_t>(sizeof(wire::Tx));
-				std::memcpy(snapshot.rx.data(),
-					    rx_local[s].data(),
-					    sizeof(wire::Rx));
-				snapshot.rx_bytes =
-					static_cast<std::uint32_t>(sizeof(wire::Rx));
 				std::memcpy(snapshot.timing.data(),
 					    timing_local[s].data(),
 					    sizeof(snapshot.timing));

@@ -15,7 +15,7 @@ bool ValidOptions(const Options& options)
 		return false;
 	}
 	return slot < options.motor_count && options.motor_count <= wire::kMaxMotorSlots &&
-	       options.cycle_us > 0 && options.print_ms > 0 &&
+	       options.cycle_us > 0 &&
 	       options.cpu >= -1 && options.cpu < CPU_SETSIZE &&
 	       options.priority >= sched_get_priority_min(SCHED_FIFO) &&
 	       options.priority <= sched_get_priority_max(SCHED_FIFO) &&

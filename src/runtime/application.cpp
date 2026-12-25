@@ -72,11 +72,8 @@ std::atomic<bool>* Application::stop_signal_target_ = nullptr;
 Application::Application(const Options& options)
 	: options_(options),
 	  master_(options_, kTopology.data(), kTopology.size()),
-	  cyclic_(master_, shared_, captures_, options_, stop_requested_,
-		  MakeControlConfig(options)),
-	  status_output_(options_.status_log_path.empty() ? std::cout : status_log_),
-	  printer_(master_, shared_, captures_, options_, stop_requested_,
-		   status_output_)
+	  cyclic_(master_, shared_, options_, stop_requested_,
+		  MakeControlConfig(options))
 {
 }
 
@@ -84,27 +81,15 @@ Application::~Application()
 {
 	stop_requested_.store(true);
 	telemetry_.Stop();
-	printer_.Join();
 	cyclic_.Join();
 }
 
 int Application::Run()
 {
-	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-
-	if (!options_.status_log_path.empty()) {
-		status_log_.open(options_.status_log_path, std::ios::app);
-		if (!status_log_) {
-			std::cerr << "ERROR: cannot open status log " << options_.status_log_path << '\n';
-			return EXIT_FAILURE;
-		}
-	}
-
 	if (!master_.InitRuntime()) 
 	{
 		return EXIT_FAILURE;
 	}
-	captures_.Init(master_, options_);
 
 	stop_signal_target_ = &stop_requested_;
 	struct sigaction action {};
@@ -121,32 +106,16 @@ int Application::Run()
 		return EXIT_FAILURE;
 	}
 
-	std::cout << "Configured slaves: " << master_.slave_count()
-		  << ", responding on bus: " << master_.RespondingSlaves()
-		  << " (Ctrl+C to stop)\n";
-	if (options_.capture_s != 0U) {
-		std::cout << "CAN interval capture: start at interval 5, window "
-			  << options_.capture_s << " s\n";
-	}
 	try {
 		vision_mailbox_ = std::make_unique<ipc::Mailbox>(
 			ipc::protocol::shm_name, ipc::Mailbox::Role::owner);
 		cyclic_.SetVisionMailbox(vision_mailbox_.get());
-		std::cout << "Vision IPC: " << ipc::protocol::shm_name << '\n';
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "WARNING: vision IPC disabled: %s\n",
 			     e.what());
 	}
 
 	if (!cyclic_.Start()) {return EXIT_FAILURE;}
-	if (!printer_.Start()) 
-	{
-		stop_requested_.store(true);
-		cyclic_.Join();
-		return EXIT_FAILURE;
-	}
-
-	std::cout << "Waiting for slaves to reach OP (timeout "<< kStartupTimeoutMs << " ms)...\n";
 	if (!WaitForOperational(kStartupTimeoutMs))
 	 {
 		if (!stop_requested_.load())
@@ -154,7 +123,6 @@ int Application::Run()
 			std::cerr<< "ERROR: no operational slave; refusing to run\n";
 		}
 		stop_requested_.store(true);
-		printer_.Join();
 		cyclic_.Join();
 		return EXIT_FAILURE;
 	}
@@ -176,19 +144,15 @@ int Application::Run()
 		config.vision_pitch = &Application::VisionPitchCallback;
 		config.context = this;
 		std::string error;
-		if (!telemetry_.Start(config, error)) 
-		{std::fprintf(stderr,"WARNING: telemetry disabled: %s\n", error.c_str());}
-		else 
-		{std::cout << "Telemetry: http://127.0.0.1:"<< options_.web_port << "/\n";}
+		if (!telemetry_.Start(config, error)) {
+			std::fprintf(stderr, "WARNING: telemetry disabled: %s\n", error.c_str());
+		}
 	}
 
 	// SIGINT requests shutdown. The cyclic worker sends zero frames before returning.
 	cyclic_.Join();
 	stop_requested_.store(true);
 	telemetry_.Stop();
-	printer_.Join();
-	captures_.ReportFinal(status_output_, master_, options_);
-	std::cout << "Stopped\n";
 	return EXIT_SUCCESS;
 }
 
@@ -261,7 +225,6 @@ bool Application::WaitForOperational(unsigned int timeout_ms)
 			}
 		}
 		if (ready) {
-			std::cout << "All slaves operational\n";
 			return true;
 		}
 		if (std::chrono::steady_clock::now() >= deadline) {

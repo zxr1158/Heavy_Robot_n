@@ -4,7 +4,6 @@
 #define HEAVY_ROBOT_CONFIG_H_
 
 #include <cstdint>
-#include <string>
 
 #include "heavy_robot/ethercat/process_data.h"
 
@@ -25,17 +24,12 @@ struct Options {
 	unsigned int cycle_us = 600U;
 	/* 1..kMaxMotorSlots; each board caps it at its own wired count. */
 	unsigned int motor_count = static_cast<unsigned int>(wire::kMaxMotorSlots);
-	bool print_enabled = true;
-	unsigned int print_ms = 500U;
-	std::string status_log_path; /* empty uses the console */
 	int cpu = -1;
 	int priority = 80;
 	unsigned int web_port = 8080U;
 	unsigned int web_period_ms = 10U;
-	unsigned int capture_s = 120U;
 	/*
-	 * How many configured slaves the status printer and the telemetry page
-	 * show. 0 shows every slave. The bus itself stays untouched: a hidden
+	 * How many configured slaves the telemetry page shows. 0 shows every slave. The bus itself stays untouched: a hidden
 	 * slave is still configured and still has to reach OP.
 	 */
 	unsigned int display_slaves = 0U;

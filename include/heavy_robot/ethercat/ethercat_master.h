@@ -50,9 +50,6 @@ public:
 	ec_domain_t* domain() const { return domain_; }
 	std::size_t slave_count() const { return runtime_count_; }
 
-	/* Number of slaves currently responding on the bus (scan result). */
-	unsigned int RespondingSlaves() const;
-
 	SlaveRuntime& runtime(std::size_t index) { return runtime_[index]; }
 	const SlaveRuntime& runtime(std::size_t index) const
 	{

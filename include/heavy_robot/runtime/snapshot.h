@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/*
- * Snapshots published by the cyclic thread and consumed by the print thread
- * and the telemetry server. Everything above the wire sees decoded state;
- * the raw Rx/Tx images are kept only for the hex dumps and diagnostics.
- */
+/* The cyclic thread publishes decoded snapshots for web telemetry. */
 
 #ifndef HEAVY_ROBOT_SNAPSHOT_H_
 #define HEAVY_ROBOT_SNAPSHOT_H_
@@ -70,11 +66,6 @@ struct SlaveSnapshot {
 	MasterLinkInfo link{};
 	std::array<CanTiming, wire::kMaxMotorSlots> timing{};
 	ControlDebug control{};
-	/* Raw process images, for HR_TX_HEX / HR_RX_HEX only. */
-	alignas(8) std::array<std::uint8_t, kMaxPdoBytes> tx{};
-	alignas(8) std::array<std::uint8_t, kMaxPdoBytes> rx{};
-	std::uint32_t tx_bytes = 0U;
-	std::uint32_t rx_bytes = 0U;
 };
 
 struct MasterSnapshot {

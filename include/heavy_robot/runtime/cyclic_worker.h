@@ -21,7 +21,6 @@ namespace hr {
 
 class EcatMaster;
 class SharedState;
-class CaptureManager;
 class LauncherControl;
 class RobotControl;
 
@@ -33,7 +32,7 @@ class RobotControl;
 class CyclicWorker {
 public:
 	CyclicWorker(EcatMaster& master, SharedState& shared,
-		     CaptureManager& captures, const Options& options,
+		     const Options& options,
 		     std::atomic<bool>& stop_requested,
 		     const ControlConfig& control_config);
 	~CyclicWorker();
@@ -68,7 +67,6 @@ private:
 
 	EcatMaster& master_;
 	SharedState& shared_;
-	CaptureManager& captures_;
 	const Options& options_;
 	std::atomic<bool>& stop_requested_;
 	/*

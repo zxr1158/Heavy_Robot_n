@@ -62,17 +62,6 @@ bool EcatMaster::InitRuntime()
 	return true;
 }
 
-unsigned int EcatMaster::RespondingSlaves() const
-{
-	ec_master_state_t state{};
-
-	if (master_ == nullptr ||
-	    ecrt_master_state(master_, &state) != 0) {
-		return 0U;
-	}
-	return state.slaves_responding;
-}
-
 bool EcatMaster::Configure()
 {
 	master_ = ecrt_request_master(0U);

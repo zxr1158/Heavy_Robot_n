@@ -21,7 +21,6 @@
 #include <thread>
 #include <unistd.h>
 
-#include "heavy_robot/diagnostics/status.h"
 #include "heavy_robot/ethercat/profile.h"
 
 namespace {
@@ -643,7 +642,7 @@ void TelemetryServer::AppendBlocks(std::string& out,
 	for (std::size_t i = 0U; i < count; ++i) {
 		const JointState& joint = state.joints[i];
 		const CanTiming& timing = snapshot.timing[i];
-		const char* name = status::MotorName(instance, i);
+		const char* name = i < instance.motor_name_count ? instance.motor_names[i] : nullptr;
 		const bool current_slot =
 			instance.motor_roles != nullptr &&
 			i < instance.motor_role_count &&

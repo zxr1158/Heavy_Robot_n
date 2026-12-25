@@ -8,7 +8,7 @@ sudo systemctl start ethercat
 sudo ./build-simple/heavy_robot
 ```
 
-程序按编译时配置启动，不读取标准输入。终端只保留 **Ctrl+C** 退出。收到停机信号后，周期线程继续发送 100 个周期的零命令，再结束运行。
+程序按编译时配置启动，不读取标准输入。正常运行时只通过 Web 遥测输出数据，终端仅显示错误和警告。按 **Ctrl+C** 退出。收到停机信号后，周期线程继续发送 100 个周期的零命令，再结束运行。
 
 ## 目录结构
 
@@ -24,7 +24,7 @@ sudo ./build-simple/heavy_robot
 | `src/sensors/`、`src/estimation/` | 传感器解码和姿态估计 |
 | `src/algorithm/`、`src/module/` | 通用算法和各机构控制 |
 | `src/task/`、`src/control/` | 遥控任务和板级控制 |
-| `src/diagnostics/` | 状态打印、CAN 统计和遥测服务 |
+| `src/diagnostics/` | CAN 周期统计和 Web 遥测服务 |
 | `web/` | 遥测页面和嵌入模板 |
 | `ipc/` | 视觉共享内存和独立测试 |
 | `tests/` | 主站离线测试 |
@@ -36,9 +36,7 @@ sudo ./build-simple/heavy_robot
 │ 编排层        application.cpp / main.cpp                     │
 │               启停顺序、信号、线程装配                         │
 ├──────────────────────────────────────────────────────────────┤
-│ 消费层        status.cpp（状态格式化）                           │
-│               print_worker.cpp（状态打印 + 分位数）           │
-│               telemetry.cpp（HTTP/SSE）                      │
+│ 消费层        telemetry.cpp（HTTP/SSE）                      │
 ├──────────────────────────────────────────────────────────────┤
 │ 实时层        cyclic_worker.cpp                              │
 │               receive/process/解码/控制/组包/queue/send       │
@@ -130,14 +128,11 @@ cmake --build build-simple -j
 | `cycle_us` | PDO 周期（微秒） | 600 |
 | `motor_count` | 每个从站的电机槽数上限 | 全部接线槽 |
 | `cpu`、`priority` | 实时线程绑核、优先级 | -1（不绑核）、80 |
-| `print_enabled`、`print_ms` | 周期状态输出开关、间隔（毫秒） | true、500 |
-| `status_log_path` | 状态和 CAN 统计的追加日志路径 | 空，输出到终端 |
-| `display_slaves` | 打印和遥测显示的从站数 | 0，显示全部 |
+| `display_slaves` | 遥测显示的从站数 | 0，显示全部 |
 | `web_port`、`web_period_ms` | 遥测端口和推送周期（毫秒） | 8080、10 |
-| `capture_s` | CAN 统计窗口（秒） | 120 |
 | `limits.torque_nm`、`limits.current_a` | 力矩和电流上限 | 20 N·m、20 A |
 
-`web_port` 或 `capture_s` 设为 0 可分别关闭遥测或统计。降低 `motor_count` 会使超出范围的电机失去反馈。限幅沿用原有规则，底盘和摩擦轮仅在 `current_limit_set` 为真且电流值为正时覆盖模块默认值，云台和俯仰对应 `torque_limit_set`。
+`web_port` 设为 0 可关闭遥测。降低 `motor_count` 会使超出范围的电机失去反馈。限幅沿用原有规则，底盘和摩擦轮仅在 `current_limit_set` 为真且电流值为正时覆盖模块默认值，云台和俯仰对应 `torque_limit_set`。
 
 ### DR16 侧拨轮控制底盘旋转
 
@@ -225,7 +220,7 @@ IgH 本身允许在总线上没有从站时完成 activate 和周期收发。机
 1. **activate 之前**先检查扫描结果：响应的从站数量少于拓扑表条目数时，直接
    `refusing to activate`，不会下发任何过程数据。
 2. **activate 之后**等待拓扑表中的每个从站都进入 OP，最多 5 秒：
-   - 全部进入 OP：打印 `All slaves operational`，继续启动遥测。
+   - 全部进入 OP：启动遥测。
    - 超时（链路未接、从站固件未运行、alias/position 或 VID/PID 不匹配、PDO 配置被拒）：
      打印每个从站的 `valid / link_up / slaves / al_state`，关闭线程并以 `EXIT_FAILURE` 退出。
 3. **启动完成后再掉出 OP**：继续运行并自动下发零 MIT 命令，方便恢复和观察；
@@ -251,8 +246,7 @@ ecrt_master_receive / ecrt_domain_process
         │
 ecrt_domain_queue / ecrt_master_send
         │
-shared.snapshots ◄── 发布 state/output/gateway/link/原始镜像/timing
-        ├──► print_worker（终端）
+shared.snapshots ◄── 发布 state/output/gateway/link/timing
         └──► telemetry（/api/state、/api/events）
 ```
 
@@ -264,12 +258,10 @@ shared.snapshots ◄── 发布 state/output/gateway/link/原始镜像/timing
 - 周期线程（绝对时间唤醒、抖动/超时统计、OP 丢失清零、停机零命令）。
 - 从站网关的 272 B / 384 B PDO、快照 ack 握手、命令序号递增。
 - 主站侧拆包：DM / CubeMars / C620 电机，DR16 遥控，IMU，姿态 ESKF。
-- 状态打印、CAN 间隔统计、P50/P90/P99/P99.9/max 分位数。
 - 只读遥测：`/`（16+3 电机、REMOTE、IMU 的实时面板、可选电机的实时曲线）、`/api/state`、`/api/events`。
 - 启动门禁：所有配置从站必须在 5 秒内进入 OP，否则拒绝运行。
 
 后续可扩展：
 
 - 多从站/多产品 profile 的配置表。
-- 采集进度提示、`capture never started` 等诊断信息。
 - 机器人上层控制/轨迹接口。
