@@ -29,7 +29,7 @@ struct ChassisConfig {
 	/*--角加速度--*/
 	float angular_accel_rad_s2 = 0.3F;
 
-	float yaw_zero_rad = 1.830F;
+	float yaw_zero_rad = 2.00F;
 	/*
 	 * Sign of the yaw joint angle in the chassis frame. Heading() must be
 	 * positive when the head sits to the chassis' left (counter-clockwise

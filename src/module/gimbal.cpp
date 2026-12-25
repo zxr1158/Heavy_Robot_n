@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "heavy_robot/algorithm/mecanum.h"
+#include "heavy_robot/gateway/board_layout.h"
 
 namespace hr {
 
@@ -44,6 +45,7 @@ float Gimbal::FrictionFeedforward(float rate_target) const
 
 void Gimbal::Stop()
 {
+	holding_rear_ = false;
 	running_ = false;
 	open_loop_torque_nm_ = 0.0F;
 	rate_pid_.Reset();
@@ -93,6 +95,7 @@ bool Gimbal::VisionActive(float dt_s, bool& new_sample, float& target_rad)
 bool Gimbal::Update(const GimbalCommand& command, const JointState& motor,const ImuState& imu, float dt_s, float& torque_nm)
 {
 	torque_nm = 0.0F;
+	if (holding_rear_) Stop();
 	if (config_.mode == GimbalMode::Off || !(dt_s > 0.0F) ||!std::isfinite(command.yaw)) 
 	{
 		Stop();
@@ -160,6 +163,37 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 	} else {
 		target_rad_ = position + error;
 	}
+	return EncoderTorque(error, stick_rate, motor, dt_s, torque_nm);
+}
+
+bool Gimbal::HoldPickup(const JointState& motor, float dt_s, float& torque_nm)
+{
+	torque_nm = 0;
+	if (config_.mode == GimbalMode::Off || !motor.valid || !(dt_s > 0 && dt_s <= 0.01F) ||
+	    !std::isfinite(config_.pickup_encoder_rad) || !std::isfinite(motor.pos_rad) ||
+	    !std::isfinite(motor.pos_total_rad) || !std::isfinite(motor.vel_rad_s)) {
+		Stop();
+		return false;
+	}
+	if (!holding_rear_) {
+		Stop();
+		holding_rear_ = true;
+		target_rad_ = motor.pos_total_rad;
+		// Pick one branch at entry so noise at the front cannot reverse the turn.
+		rear_goal_rad_ = target_rad_ + std::remainder(config_.pickup_encoder_rad - motor.pos_rad,
+		                                            2.0F * kDm4310Range.p_max);
+	}
+	const float step = 1.0F * dt_s; // 1 rad/s reference slew
+	target_rad_ += std::clamp(rear_goal_rad_ - target_rad_, -step, step);
+	const float lead = std::min(0.10F, std::fabs(config_.max_lead_rad));
+	const float error = std::clamp(target_rad_ - motor.pos_total_rad, -lead, lead);
+	target_rad_ = motor.pos_total_rad + error;
+	return EncoderTorque(error, 0, motor, dt_s, torque_nm);
+}
+
+bool Gimbal::EncoderTorque(float error, float stick_rate, const JointState& motor,
+                           float dt_s, float& torque_nm)
+{
 	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
 		-config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
 	float raw_torque =

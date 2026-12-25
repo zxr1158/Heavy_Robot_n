@@ -23,6 +23,7 @@ struct RemoteMapping {
 	/* Ch0 is remote x (strafe); ch1 is remote y (forward/backward). */
 	float chassis_x_sign = -1.0F;
 	float chassis_y_sign = 1.0F;
+	float chassis_z_sign = 1.0F;
 	float gimbal_yaw_sign = -1.0F;
 	float left_y_sign = 1.0F; /* left stick vertical, launcher pitch */
 	float span = 660.0F;
@@ -53,6 +54,7 @@ private:
 	RemoteState decoded_{};
 	std::uint64_t last_ns_ = 0U;
 	std::uint32_t last_seq_ = 0U;
+	bool wheel_armed_ = false;
 	bool have_ = false;
 	bool seq_seen_ = false;
 };

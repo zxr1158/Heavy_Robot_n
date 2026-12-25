@@ -62,12 +62,14 @@ struct GimbalConfig {
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
 	float vision_timeout_s = 1.0F;
+	float pickup_encoder_rad = -1.093F; // Slide mode, raw encoder angle
 };
 
 class Gimbal {
 public:
 	void Configure(const GimbalConfig& config);
 	void Stop();
+	bool HoldPickup(const JointState& motor, float dt_s, float& torque_nm);
 	bool Update(const GimbalCommand& command, const JointState& motor,
 		    const ImuState& imu, float dt_s, float& torque_nm);
 
@@ -104,6 +106,10 @@ private:
 	float target_rad_ = 0.0F;
 	float open_loop_torque_nm_ = 0.0F;
 	bool running_ = false;
+	bool holding_rear_ = false;
+	float rear_goal_rad_ = 0;
+	bool EncoderTorque(float error, float stick_rate, const JointState& motor,
+	                   float dt_s, float& torque_nm);
 
 	/* Vision input, written by another thread, read by the control loop. */
 	std::atomic<float> vision_target_rad_{0.0F};

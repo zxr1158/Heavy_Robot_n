@@ -94,6 +94,9 @@ private:
 		float vel_rad_s = 0.0F;
 		float torque = 0.0F;
 		std::int32_t turns = 0;
+		std::uint8_t dm_header = 0U; /* status in high nibble, ID in low */
+		std::uint16_t dm_torque_raw = 0U;
+		std::uint64_t last_dm_enable_ns = 0U;
 		/* CubeMars needs one enable frame, then control frames only. */
 		bool enable_sent = false;
 	};

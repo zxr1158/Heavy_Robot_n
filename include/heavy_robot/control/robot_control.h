@@ -63,7 +63,7 @@ struct RobotControlConfig {
 	/* Chassis follows the head: needs gimbal.mode == Cascade (IMU). */
 	HeadingFollowConfig follow{};
 	PidGains wheel_speed{0.01F, 0.02F, 0.0F};
-	std::array<float, 2> stair_rear_current_a{2.0F, -2.0F}; // signed motor currents: C-2, C-3
+	std::array<float, 2> stair_rear_current_a{3.0F, -3.0F}; // signed motor currents: C-2, C-3
 	float wheel_current_limit_a = 20.0F;
 	float wheel_integral_limit_a = 10.0F;
 	GantryConfig gantry{};

@@ -86,7 +86,16 @@ struct JointState {
 	std::uint32_t sample_count = 0U; /* accepted feedback frames */
 	std::uint64_t feedback_time_ns = 0U; /* monotonic time of last decoded CAN frame */
 	bool valid = false; /* fresh feedback within the timeout */
+	std::uint8_t dm_header = 0U; /* status in high nibble, ID in low */
+	std::uint16_t dm_torque_raw = 0U;
 };
+
+// Both pickup pose drives use DM ID 2 on their respective boards.
+inline bool PickupDriveReady(const JointState& joint, std::uint64_t now_ns)
+{
+	return joint.valid && joint.dm_header == 0x12U && joint.feedback_time_ns <= now_ns &&
+	       now_ns - joint.feedback_time_ns <= 10000000ULL;
+}
 
 /* Remote control as reported by the board that owns the receiver. */
 struct RemoteState {
@@ -96,6 +105,7 @@ struct RemoteState {
 	float chassis_x = 0.0F;
 	float chassis_y = 0.0F;
 	float chassis_z = 0.0F;
+	std::uint16_t wheel_raw = 0U;
 	std::uint16_t left_y_raw = 0U; /* DR16 ch3, 0 when unavailable */
 	/* DR16 left switch (sw[1], the firmware's spin/left switch): 1 up,
 	 * 2 down, 3 middle, 0 unavailable. */
@@ -193,6 +203,7 @@ struct MotorOutput {
 	bool enable = false;
 	bool block_manual = false; /* keep this board's output under automatic control */
 	std::bitset<kMaxJoints> inhibited{}; /* send neutral commands, including for drives without feedback */
+	std::bitset<kMaxJoints> dm_enable_request{}; /* explicit enable while centred in bench mode */
 	/* 控制器内部经滤波后实际用于闭环的速度反馈，rad/s；仅部分角色填充。 */
 	std::array<float, kMaxJoints> filtered_vel_rad_s{};
 	std::bitset<kMaxJoints> filtered_vel_valid{};

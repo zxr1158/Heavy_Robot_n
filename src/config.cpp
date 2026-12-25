@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <unistd.h>
 
 #include "heavy_robot/process_data.h"
@@ -15,8 +16,17 @@ ParseResult ParseOptions(int argc, char** argv, Options& options,
 {
 	int option;
 
-	while ((option = getopt(argc, argv, "c:n:P:L:t:A:d:a:p:w:W:s:h")) != -1) {
+	while ((option = getopt(argc, argv, "UJ:c:n:P:L:t:A:d:a:p:w:W:s:h")) != -1) {
 		switch (option) {
+		case 'U': options.unsynced_slide = true; break;
+		case 'J':
+			if (options.head_test_slot) { error = "select only one -J motor"; return ParseResult::Error; }
+			if (std::strcmp(optarg, "M2") == 0) options.head_test_slot = 2;
+			else if (std::strcmp(optarg, "M3") == 0) options.head_test_slot = 3;
+			else if (std::strcmp(optarg, "M11") == 0) options.head_test_slot = 11;
+			else if (std::strcmp(optarg, "M13") == 0) options.head_test_slot = 13;
+			else { error = "use -J M2, M3, M11 or M13"; return ParseResult::Error; }
+			break;
 		case 'c':
 			options.cycle_us =
 				static_cast<unsigned int>(std::strtoul(optarg,
@@ -77,7 +87,11 @@ ParseResult ParseOptions(int argc, char** argv, Options& options,
 		}
 	}
 
-	if (options.cycle_us == 0U || options.print_ms == 0U ||
+	if (options.unsynced_slide && options.head_test_slot) {
+		error = "-U cannot be used with -J";
+		return ParseResult::Error;
+	}
+	if (options.head_test_slot >= options.motor_count || options.cycle_us == 0U || options.print_ms == 0U ||
 	    options.motor_count == 0U ||
 	    options.motor_count > wire::kMaxMotorSlots ||
 	    options.web_port > 65535U ||
@@ -97,7 +111,9 @@ void PrintUsage(const char* program, const Options& options)
 		"Usage: %s [-c cycle_us] [-n motors] [-P print_ms] [-t torque_limit_nm]\n"
 		"          [-A current_limit_a] [-d display_slaves] [-a cpu]\n"
 		"          [-p priority] [-w telemetry_port] [-W telemetry_ms]\n"
-		"          [-s capture_seconds] [-L status_log] [-h]\n"
+		"          [-s capture_seconds] [-L status_log] [-U | -J M2|M3|M11|M13] [-h]\n"
+		"  -U  test slide without pair correction, skew slowdown or skew stop\n"
+		"  -J  isolated single head motor jog, all other motor commands zero\n"
 		"  -c  PDO cycle, default %u us\n"
 		"  -n  active motors per slave, default %u, at most %zu\n"
 		"  -P  status print period, default %u ms\n"

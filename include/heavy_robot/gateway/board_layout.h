@@ -49,10 +49,11 @@ inline constexpr std::array<MotorBinding, 3> kUpperBindings{{
  * Lower board (drive train), 16 motors:
  *   slots 0..1    DM4310 gimbal yaw / trigger, CAN2 control 0x02/0x03
  *   slots 2..3    DM3507 locks, CAN3 control 0x02/0x03
- *   slots 4..5    CubeMars rear lifts, CAN2 and CAN3 control 0x01
+ *   slots 4..5    CubeMars rear lifts, CAN0 and CAN1 control 0x01
  *   slots 6..9    C620 chassis wheels, CAN0 IDs 1..4
- *   slots 10..13  CAN1 slide: C610 Y IDs 1..2, C620 X IDs 3..4
- *   slots 14..15  C620 front lifts, CAN3 IDs 1..2
+ *   slots 10..11  C610 Y slide, CAN1 IDs 3..4
+ *   slots 12..13  C620 X slide, CAN3 IDs 1..2
+ *   slots 14..15  C620 front lifts, CAN1 IDs 1..2
  */
 inline constexpr std::array<MotorBinding, 16> kLowerBindings{{
 	{0U, MotorProtocol::DmMit, 2U, 0x02U, 0x12U, kDm4310Range},
@@ -65,10 +66,10 @@ inline constexpr std::array<MotorBinding, 16> kLowerBindings{{
 	{7U, MotorProtocol::C620, 0U, 2U, 0x202U, kC620Range},
 	{8U, MotorProtocol::C620, 0U, 3U, 0x203U, kC620Range},
 	{9U, MotorProtocol::C620, 0U, 4U, 0x204U, kC620Range},
-	{10U, MotorProtocol::C610, 1U, 1U, 0x203U, kC610Range},
-	{11U, MotorProtocol::C610, 1U, 2U, 0x204U, kC610Range},
-	{12U, MotorProtocol::C620, 3U, 3U, 0x201U, kC620Range},
-	{13U, MotorProtocol::C620, 3U, 4U, 0x202U, kC620Range},
+	{10U, MotorProtocol::C610, 1U, 3U, 0x203U, kC610Range},
+	{11U, MotorProtocol::C610, 1U, 4U, 0x204U, kC610Range},
+	{12U, MotorProtocol::C620, 3U, 1U, 0x201U, kC620Range},
+	{13U, MotorProtocol::C620, 3U, 2U, 0x202U, kC620Range},
 	{14U, MotorProtocol::C620, 1U, 1U, 0x201U, kC620Range},
 	{15U, MotorProtocol::C620, 1U, 2U, 0x202U, kC620Range},
 }};

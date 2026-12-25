@@ -174,6 +174,7 @@ void MotorBus::DecodeDm(const MotorBinding& binding, const CanFrame& frame,
 	const std::uint8_t* d = frame.data;
 	const MotorRange& range = binding.range;
 
+	slot.dm_header = d[0];
 	/* D[1:2] position, D[3:4] velocity, D[4:5] torque, all big-endian. */
 	const std::uint16_t pos_raw =
 		static_cast<std::uint16_t>((d[1] << 8) | d[2]);
@@ -192,6 +193,7 @@ void MotorBus::DecodeDm(const MotorBinding& binding, const CanFrame& frame,
 			  range.p_max;
 	const float vel = static_cast<float>(vel_raw - 2047) *
 			  (range.v_max / kDmVelCodeHalf);
+	slot.dm_torque_raw = static_cast<std::uint16_t>(tor_raw);
 	const float torque = static_cast<float>(tor_raw - 2047) *
 			     (range.t_max / kDmTorCodeHalf);
 
@@ -317,6 +319,8 @@ void MotorBus::Update(const wire::Tx& tx, bool new_snapshot,
 		joint.pos_total_rad = stored.pos_total;
 		joint.vel_rad_s = stored.vel_rad_s;
 		joint.torque_nm = stored.torque;
+		joint.dm_header = stored.dm_header;
+		joint.dm_torque_raw = stored.dm_torque_raw;
 		joint.sample_count = stored.samples;
 		joint.feedback_time_ns = stored.last_ns;
 		joint.valid = stored.seen &&
@@ -350,9 +354,14 @@ void MotorBus::Encode(const MotorOutput& output, bool operational,
 
 		switch (binding.protocol) {
 		case MotorProtocol::DmMit: {
-			if (!fresh && allow_enable && !output.inhibited[binding.slot]) {
+			const bool request = output.dm_enable_request[binding.slot];
+			// Retry a lost bench enable at most every 50 ms. Send neutral in between.
+			const bool due = !slot.last_dm_enable_ns ||
+			                 now_ns - slot.last_dm_enable_ns >= 50000000ULL;
+			if ((request ? due : !fresh) && allow_enable && !output.inhibited[binding.slot]) {
 				batch.Add(binding.channel,
 					  MakeEnableFrame(binding.control_id));
+				if (request) slot.last_dm_enable_ns = now_ns;
 				break;
 			}
 			CanFrame frame;
@@ -360,7 +369,7 @@ void MotorBus::Encode(const MotorOutput& output, bool operational,
 			frame.id = binding.control_id;
 			frame.dlc = 8U;
 			const std::uint16_t code =
-				EncodeTorqueCode(value, binding.range.t_max);
+				EncodeTorqueCode(request ? 0.0F : value, binding.range.t_max);
 
 			frame.data[6] =
 				static_cast<std::uint8_t>((code >> 8) & 0x0FU);

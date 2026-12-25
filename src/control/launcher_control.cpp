@@ -66,6 +66,14 @@ void LauncherControl::Step(const RobotState& state, MotorOutput& out)
 	if (!state.control_on || !state.operational || !state.link_up || !state.robot_enabled ||
 	    !state.remote.valid || !(state.dt_s > 0.0F)) {Reset();return;}
 
+	if (state.head_control == HeadControl::Slide && !state.remote.stop) {
+		friction_.Stop();
+		if (pitch_slot_ < state.joint_count && PickupDriveReady(state.joints[pitch_slot_], state.time_ns))
+			out.enable = pitch_.HoldPickup(state.joints[pitch_slot_], state.dt_s, out.command[pitch_slot_]);
+		else
+			pitch_.Stop();
+		return;
+	}
 	if (state.head_control != HeadControl::Gimbal) {
 		Reset();
 		return;

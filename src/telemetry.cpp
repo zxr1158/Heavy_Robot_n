@@ -559,6 +559,11 @@ std::string TelemetryServer::BuildJson(
 		AppendBlocks(out, instance, state);
 		if (instance.kind == BoardKind::Robot) {
 			AppendGantry(out, snapshot.gantry);
+			const auto mode = state.state.head_control;
+			AppendFmt(out, ",{\"kind\":\"latch\",\"mode\":\"%s\",\"state\":\"%s\",\"fault\":\"%s\"}",
+				  mode == HeadControl::Slide ? "Slide" :
+				  mode == HeadControl::Gimbal ? "Gimbal" : "Waiting",
+				  LatchStateName(snapshot.latch.state), LatchFaultName(snapshot.latch.fault));
 		}
 		out += "]";
 		/*
@@ -627,7 +632,7 @@ void TelemetryServer::AppendBlocks(std::string& out,
 		  static_cast<double>(gw.age_ns) * 1e-6);
 	first = false;
 
-	/* Motors: decoded feedback next to the command actually on the bus. */
+	/* Motors: decoded feedback next to the requested command. */
 	const std::size_t count = std::min<std::size_t>(
 		snapshot.motor_count,
 		std::min<std::size_t>(state.joint_count, kMaxJoints));
@@ -669,6 +674,25 @@ void TelemetryServer::AppendBlocks(std::string& out,
 			FiniteOrZero(joint.pos_total_rad),
 			static_cast<unsigned int>(joint.sample_count),
 			joint.valid ? 1U : 0U);
+		if (i < instance.binding_count && instance.bindings[i].slot == i &&
+		    instance.bindings[i].protocol == gateway::MotorProtocol::DmMit) {
+			const auto& binding = instance.bindings[i];
+			const auto ch = binding.channel;
+			if (joint.sample_count)
+				AppendFmt(out, ",\"dm_header\":%u,\"dm_raw\":%u",
+					  static_cast<unsigned>(joint.dm_header),
+					  static_cast<unsigned>(joint.dm_torque_raw));
+			const auto& pdo = snapshot.jog_pdo;
+			if (pdo.seq && ch < wire::kCanChannels) {
+				AppendFmt(out, ",\"pdo_seq\":%u,\"drops\":%u", pdo.seq, gw.tx_dropped[ch]);
+				for (unsigned n = 0; n < pdo.can_count[ch] && n < wire::kCanSlots; ++n) {
+					const auto& rec = pdo.can[ch][n];
+					if (rec.id != binding.control_id || rec.flags || rec.dlc != 8) continue;
+					AppendFmt(out, ",\"pdo_tail\":%u", (rec.data[6] << 8U) | unsigned(rec.data[7]));
+					break;
+				}
+			}
+		}
 		const bool friction_slot =
 			instance.motor_roles != nullptr &&
 			i < instance.motor_role_count &&
@@ -715,12 +739,13 @@ void TelemetryServer::AppendBlocks(std::string& out,
 		  FiniteOrZero(state.remote.chassis_z));
 	if (state.remote.valid) {
 		AppendFmt(out,
-			  ",{\"kind\":\"remote_stick\",\"left_y_raw\":%u,"
+			  ",{\"kind\":\"remote_stick\",\"wheel_raw\":%u,\"left_y_raw\":%u,"
 			  "\"left_y\":%.6g}",
+			  static_cast<unsigned int>(state.remote.wheel_raw),
 			  static_cast<unsigned int>(state.remote.left_y_raw),
 			  FiniteOrZero(state.remote.left_y));
 	} else {
-		out += ",{\"kind\":\"remote_stick\",\"left_y_raw\":null,"
+		out += ",{\"kind\":\"remote_stick\",\"wheel_raw\":null,\"left_y_raw\":null,"
 		       "\"left_y\":null}";
 	}
 	AppendFmt(out,

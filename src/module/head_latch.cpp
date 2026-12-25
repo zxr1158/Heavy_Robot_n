@@ -43,6 +43,14 @@ void HeadLatch::Configure(const LatchConfig& config, const MotorRole* roles, std
 		slots_[n++] = i;
 	}
 	if (n != 2 || !config.confirm_ms || config.timeout_ms <= config.confirm_ms) return;
+	if (config.single_m3) {
+		if (!(config.min_travel_rad >= -3.14F && config.min_travel_rad < config.open_rad &&
+		      config.closed_rad < 3.14F && config.open_rad < config.closed_rad &&
+		      config.single_limit_nm > 0 && config.single_limit_nm <= 2.0F)) return;
+		config_ = config;
+		status_.state = LatchState::Idle;
+		return;
+	}
 	for (const auto& m : config.motors) {
 		if (!(std::isfinite(m.min_rad) && std::isfinite(m.max_rad) &&
 		      m.min_rad <= m.open_min && m.open_min < m.open_max && m.open_max <= m.max_rad &&
@@ -57,6 +65,7 @@ void HeadLatch::Configure(const LatchConfig& config, const MotorRole* roles, std
 
 void HeadLatch::Reset()
 {
+	if (config_.single_m3) next_open_ = false;
 	released_ = false;
 	sides_ = {};
 	if (status_.state != LatchState::Unconfigured) status_ = {LatchState::Idle};
@@ -72,6 +81,11 @@ void HeadLatch::Update(const RobotState& state, MotorOutput& out)
 	    (sw != sensors::kDr16SwMid && sw != sensors::kDr16SwUp)) {
 		Reset();
 		return;
+	}
+	if (config_.single_m3) {
+		out.inhibited.set(slots_[0]);
+		out.inhibited.set(slots_[1]);
+		return UpdateM3(state, out);
 	}
 	if (status_.state == LatchState::Fault) return;
 	const auto fail = [&](LatchFault fault) { status_ = {LatchState::Fault, fault}; };
@@ -129,6 +143,90 @@ void HeadLatch::Update(const RobotState& state, MotorOutput& out)
 		next_open_ = !opening;
 	}
 	for (std::size_t i = 0; i < 2; ++i) out.command[slots_[i]] = commands[i];
+}
+
+void HeadLatch::UpdateM3(const RobotState& state, MotorOutput& out)
+{
+	const auto slot = slots_[1];
+	const auto now = state.time_ns;
+	const bool mid = state.remote.stop_switch == sensors::kDr16SwMid;
+	const bool centred = mid && state.remote.left_switch == sensors::kDr16SwMid &&
+		std::fabs(state.remote.left_y) <= 0.05F && std::fabs(state.remote.gimbal_yaw) <= 0.05F;
+	const bool moving = status_.state == LatchState::Opening || status_.state == LatchState::Closing;
+	const auto fail = [&](LatchFault fault) {
+		released_ = false;
+		status_ = {LatchState::Fault, fault};
+	};
+	if (status_.state == LatchState::Fault) return;
+	if (slot >= state.joint_count) return fail(LatchFault::Feedback);
+	const auto& j = state.joints[slot];
+	if (!j.valid || j.feedback_time_ns > now || now - j.feedback_time_ns > 10000000ULL ||
+	    !std::isfinite(j.pos_rad) || !std::isfinite(j.vel_rad_s) || !std::isfinite(j.torque_nm)) {
+		released_ = false;
+		next_open_ = false;
+		if (moving) return fail(LatchFault::Feedback);
+		if (centred && !j.valid && !j.sample_count) {
+			out.inhibited.reset(slot);
+			out.dm_enable_request.set(slot);
+		}
+		return;
+	}
+	const float pos = j.pos_rad; // Both stops lie inside one encoder revolution.
+	if (pos < config_.min_travel_rad || pos > 3.14F)
+		return fail(LatchFault::Travel);
+	if (j.dm_header != 0x13U) {
+		next_open_ = false;
+		released_ = false;
+		if (moving || j.dm_header != 0x03U) return fail(LatchFault::Feedback);
+		if (centred) {
+			out.inhibited.reset(slot);
+			out.dm_enable_request.set(slot);
+		}
+		return;
+	}
+	const bool open = pos < config_.open_rad;
+	const bool closed = pos > config_.closed_rad;
+	if (!moving) {
+		if (open) {
+			status_.state = LatchState::Open;
+			next_open_ = false;
+		} else if (closed) {
+			// Position alone must never arm an opening command.
+			status_.state = LatchState::Closed;
+		} else {
+			status_.state = LatchState::Idle;
+		}
+		if (mid) {
+			released_ = centred;
+			return;
+		}
+		if (!released_) return;
+		released_ = false;
+		status_.state = next_open_ ? LatchState::Opening : LatchState::Closing;
+		start_ns_ = now;
+		hold_until_ns_ = 0;
+	}
+	if (now < start_ns_ || now - start_ns_ >= config_.timeout_ms * 1000000ULL)
+		return fail(LatchFault::Timeout);
+
+	const bool opening = status_.state == LatchState::Opening;
+	if (hold_until_ns_ && now >= hold_until_ns_) {
+		// Output is already zero. Only accept feedback sampled after the hold.
+		if (j.feedback_time_ns < hold_until_ns_) return;
+		const bool arrived = opening ? open : closed;
+		if (!arrived) return fail(LatchFault::Contact);
+		status_.state = opening ? LatchState::Open : LatchState::Closed;
+		next_open_ = !opening;
+		return;
+	}
+
+	// Use wall-clock steps to avoid drift at a 600 us control period.
+	const auto steps = 1 + (now - start_ns_) / 10000000ULL;
+	const float effort = std::min(config_.single_limit_nm, 0.05F * static_cast<float>(steps));
+	if (!hold_until_ns_ && effort >= config_.single_limit_nm)
+		hold_until_ns_ = now + 2000000000ULL;
+	out.inhibited.reset(slot);
+	out.command[slot] = opening ? -effort : effort;
 }
 
 } // namespace hr

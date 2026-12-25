@@ -15,6 +15,7 @@
 #include <sched.h>
 
 #include "heavy_robot/can_capture.h"
+#include "heavy_robot/module/head_jog.h"
 #include "heavy_robot/control/launcher_control.h"
 #include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/ethercat_master.h"
@@ -226,6 +227,8 @@ void CyclicWorker::Run()
 	std::size_t pitch_board = master_.slave_count();
 	std::size_t pitch_slot = kMaxJoints;
 	HeadSelector head_selector;
+	HeadJog head_jog;
+	wire::Rx jog_pdo{};
 	std::uint32_t vision_sequence = 0U;
 	bool control_was_on = false;
 	bool remote_was_enabled = false;
@@ -436,6 +439,18 @@ void CyclicWorker::Run()
 			state.control_on = control_on;
 			state.head_control = head_control;
 
+			if (options_.head_test_slot) {
+				output = {};
+				output.inhibited.set();
+				output.block_manual = true;
+				if (!stopping && s == drive_board) {
+					const unsigned slot = options_.head_test_slot;
+					const float limit = slot == 11 || slot == 13
+						? options_.limits.current_a : options_.limits.torque_nm;
+					head_jog.Update(state, slot, limit, output);
+				}
+				continue;
+			}
 			if (stopping || controls_[s] == nullptr) {
 				output = MotorOutput{};
 				continue;
@@ -521,6 +536,8 @@ void CyclicWorker::Run()
 
 			channels[s].Frame(output,robot_states[s].operational,
 					  !stopping, send_commands || (s == drive_board && remote_disabled_now), now_ns,rx);
+			if (options_.head_test_slot && s == drive_board && (send_commands || remote_disabled_now))
+				jog_pdo = rx;
 			std::memcpy(rx_local[s].data(), &rx, sizeof(rx));
 			std::memcpy(master_.domain_data() + runtime.rx_offset,&rx, sizeof(rx));
 		}
@@ -539,6 +556,8 @@ void CyclicWorker::Run()
 				snapshot.motor_count = runtime.motor_count;
 				snapshot.state = robot_states[s];
 				snapshot.output = motor_outputs[s];
+				if (options_.head_test_slot && s == drive_board)
+					snapshot.jog_pdo = jog_pdo;
 				snapshot.gateway = channels[s].status();
 				snapshot.link = base_link;
 				snapshot.link.al_state =

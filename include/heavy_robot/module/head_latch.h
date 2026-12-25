@@ -14,7 +14,13 @@ struct LatchMotorConfig {
 };
 
 struct LatchConfig {
-	// CAN3 IDs 2 and 3. All-zero windows disable both until calibrated.
+	// Normal pickup uses the calibrated CAN3 ID 3 only. Paired contact mode
+	// requires both legacy motor windows and single_m3 = false.
+	bool single_m3 = true;
+	float open_rad = -0.900F; // Strict upper threshold for M3.
+	float closed_rad = 0.050F; // Strict lower threshold for M3.
+	float min_travel_rad = -1.310F;
+	float single_limit_nm = 2.0F;
 	std::array<LatchMotorConfig, 2> motors{};
 	unsigned confirm_ms = 1000; // HPM Latch: 100 consecutive 10 ms ticks
 	unsigned timeout_ms = 4000;
@@ -40,6 +46,7 @@ public:
 	const LatchStatus& Status() const { return status_; }
 
 private:
+	void UpdateM3(const RobotState& state, MotorOutput& out);
 	struct Side {
 		std::uint64_t contact_ns = 0;
 		std::uint64_t step_ns = 0;
@@ -52,6 +59,7 @@ private:
 	std::array<Side, 2> sides_{};
 	std::array<std::size_t, 2> slots_{};
 	std::uint64_t start_ns_ = 0;
+	std::uint64_t hold_until_ns_ = 0;
 	bool released_ = false;
 	bool next_open_ = false;
 };

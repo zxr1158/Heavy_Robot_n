@@ -438,6 +438,10 @@ function buildAux(card, index, blocks, control) {
   const hasRemote = !!(blocks.gimbal || blocks.chassis || blocks.remote_stick || blocks.remote_switch);
   const hasImu = !!blocks.imu;
   let html = "";
+  if (blocks.latch) {
+    html += '<div class="panel"><div class="sect-head"><h3>Head 锁扣</h3></div>' +
+      '<div class="aux-grid" data-f="latch"></div></div>';
+  }
   if (blocks.gantry) {
     html += '<div class="panel"><div class="sect-head"><h3>龙门架</h3></div>' +
       '<div class="aux-grid" data-f="gantry"></div></div>';
@@ -456,6 +460,8 @@ function buildAux(card, index, blocks, control) {
       });
     }
     if (blocks.remote_stick) {
+      html += '<div class="stat"><span class="k">侧拨轮原值</span>' +
+        '<span class="v"><b data-f="wheel-raw">—</b></span></div>';
       html += '<div class="stat"><span class="k">Left stick Y (ch3)</span>' +
         '<span class="v"><b data-f="left-y-raw">—</b></span></div>';
     }
@@ -524,6 +530,8 @@ function renderMotors(card, block) {
           '<div><span data-f="tlabel">tor</span><b data-f="tor"></b><i data-f="unit"></i></div>' +
           '<div><span>total</span><b data-f="total"></b><i>rad</i></div>' +
         "</div>" +
+        '<div class="m-foot" data-f="dm"></div>' +
+        '<div class="m-foot" data-f="pdo"></div>' +
         '<div class="m-foot"><span class="rx" data-f="rx"></span>' +
         '<span class="can" data-f="can"></span></div>';
       card.motorsEl.appendChild(el);
@@ -535,6 +543,20 @@ function renderMotors(card, block) {
     const el = card.motorEls[i];
     const current = motor.unit === "A";
     el.classList.toggle("stale", motor.rx === 0);
+    const dm = el.querySelector('[data-f="dm"]');
+    const pdo = el.querySelector('[data-f="pdo"]');
+    dm.style.display = motor.dm_header === undefined ? "none" : "";
+    pdo.style.display = motor.pdo_seq === undefined ? "none" : "";
+    if (motor.dm_header !== undefined) {
+      const status = motor.dm_header >> 4;
+      const label = ["失能", "已使能"][status] || "状态 " + status;
+      dm.textContent = motor.valid ? label + " · ID " + (motor.dm_header & 15) + " · raw " + motor.dm_raw : "反馈超时";
+    }
+    if (motor.pdo_seq !== undefined) {
+      const tail = motor.pdo_tail === undefined ? "无帧" : motor.pdo_tail.toString(16).padStart(4, "0").toUpperCase();
+      pdo.textContent = "PDO " + tail + " · 丢帧 " + motor.drops;
+      pdo.title = "主机输出批次 " + motor.pdo_seq + " · CAN 数据末两字节 · 通道累计发送丢帧";
+    }
     setField(el, "name", motor.name);
     setField(el, "idx", "M" + motor.i);
     setField(el, "pos", fmt(motor.pos, 3));
@@ -619,6 +641,13 @@ function renderSlave(index, slave, cycleUs) {
   renderMotors(card, blocks.motors);
 
   if (!card.auxBuilt) buildAux(card, index, blocks, ctl);
+  if (blocks.latch) {
+    const l = blocks.latch;
+    const faults = {feedback: "反馈或使能异常", travel: "角度越界", contact: "锁扣未到位", timeout: "动作超时", none: "无"};
+    card.auxEl.querySelector('[data-f="latch"]').innerHTML =
+      statHtml("Head 模式", l.mode) + statHtml("锁扣状态", l.state) +
+      statHtml("锁扣故障", faults[l.fault] || l.fault);
+  }
   if (blocks.gantry) {
     const g = blocks.gantry;
     let info = statHtml("零点", g.zeroed ? "已确认" : "未确认") +
@@ -648,6 +677,7 @@ function renderSlave(index, slave, cycleUs) {
     setField(card.auxEl, "chassis-z", fmt(blocks.chassis.z, 3));
   }
   if (blocks.remote_stick) {
+    setField(card.auxEl, "wheel-raw", blocks.remote_stick.wheel_raw ?? "—");
     /* Show the normalized stick the controller uses, not the 1024 raw centre. */
     setField(card.auxEl, "left-y-raw",
       blocks.remote_stick.left_y !== undefined

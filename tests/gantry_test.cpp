@@ -1365,6 +1365,61 @@ void CheckChassisFollow()
 	      "chassis follow must stay off when disabled in config");
 }
 
+void CheckReconnectRaise()
+{
+	GantryConfig config = MakeConfig();
+	config.zero_raise_mm = 3.0F;
+	Simulation sim(config);
+	auto step = [&] { sim.Step(GantryRequest::None, true); };
+	const auto& status = sim.gantry.Status();
+	sim.robot.remote.valid = true;
+	for (int i = 0; i < 10; ++i) step();
+	sim.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+	auto disconnect = [&](float height) {
+		sim.robot.remote.valid = sim.robot.robot_enabled = false;
+		step();
+		Check(status.state == GantryState::Disarmed && !sim.output.enable, "disconnect cuts lift");
+		for (std::size_t i = 0; i < kGantryAxes; ++i) {
+			auto& joint = sim.robot.joints[kSlots[i]];
+			joint.pos_total_rad = height * kDirections[i];
+			joint.vel_rad_s = 0;
+		}
+		step();
+		sim.robot.remote.valid = sim.robot.robot_enabled = true;
+	};
+	for (float height : {0.0F, 1.0F}) {
+		disconnect(height);
+		sim.robot.remote.stop = true;
+		sim.robot.robot_enabled = false;
+		for (int i = 0; i < 10; ++i) step();
+		Check(!sim.output.enable, "stop must block reconnect lift");
+		sim.robot.remote.stop = false;
+		sim.robot.robot_enabled = true;
+		sim.robot.joints[kSlots[0]].vel_rad_s = 1;
+		for (int i = 0; i < 10; ++i) step();
+		Check(!sim.output.enable, "wait for falling axes to settle");
+		sim.robot.joints[kSlots[0]].vel_rad_s = 0;
+		step();
+		Check(!sim.output.enable, "require sustained stationary feedback");
+		for (int i = 0; i < 10; ++i) step();
+		Check(status.state == GantryState::Moving && status.phase == GantryPhase::ZeroRaise,
+		      "reconnect must start a fresh lift");
+		sim.WaitUntil(GantryState::Holding, GantryPhase::ZeroRaise);
+		for (std::size_t i = 0; i < kGantryAxes; ++i)
+			Check(std::fabs(sim.robot.joints[kSlots[i]].pos_total_rad * kDirections[i] -
+			      config.zero_raise_mm) <= config.position_tolerance_mm, "retain original zero");
+	}
+	disconnect(6.0F);
+	for (int i = 0; i < 10; ++i) step();
+	Check(!sim.output.enable, "never retract elevated supports on reconnect");
+	disconnect(0.0F);
+	sim.feedback = false;
+	step();
+	sim.feedback = true;
+	for (int i = 0; i < 10; ++i) step();
+	Check(!sim.output.enable && status.fault == GantryFault::Feedback, "retain feedback fault");
+}
+
 void CheckRemoteDisable()
 {
 	for (const bool wait_for_hold : {false, true}) {
@@ -1542,6 +1597,7 @@ int main()
 {
 	CheckManualMotions();
 	CheckZeroAutoRaise();
+	CheckReconnectRaise();
 	CheckActiveAxisArrival();
 	CheckRearIndependentLoops();
 	CheckFaults();

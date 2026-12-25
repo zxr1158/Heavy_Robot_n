@@ -365,7 +365,13 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 {
 	trigger_active_ = false;
 	vision_mode_ = -1;
+	slide_.CaptureStartupZero(state);
 	const bool stairs_own_output = StepStairs(state, out);
+	// Suppress generic DM auto-enable outside the single latch's neutral handshake.
+	if (config_.latch.single_m3) {
+		for (std::size_t i = 0; i < role_count_; ++i)
+			if (roles_[i] == MotorRole::Lock) out.inhibited.set(i);
+	}
 	if (stairs_own_output && state.control_on && state.dt_s > 0.0F &&
 	    !state.remote.stop && gantry_.Status().fault == GantryFault::None) {
 		// Keep tracking remote arming while the gantry owns the motor commands.
@@ -421,7 +427,8 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 			chassis_.Reset();
 			for (auto& pid : wheel_pid_) pid.Reset();
 		}
-	} else if (config_.follow.enabled && state.head_control == HeadControl::Gimbal) {
+	} else if (chassis_cmd.z == 0.0F && config_.follow.enabled &&
+		   state.head_control == HeadControl::Gimbal) {
 		/*
 		 * Only the IMU cascade holds the head in the world frame; in encoder
 		 * mode the gimbal holds the joint angle itself, so rotating the chassis
@@ -470,7 +477,13 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		latch_.Reset();
 	}
 	if (state.head_control != HeadControl::Gimbal) {
-		gimbal_.Stop();
+		if (state.head_control == HeadControl::Slide && !descending && !stair_active_ &&
+		    !state.remote.stop && PickupDriveReady(yaw_motor, state.time_ns)) {
+			if (gimbal_.HoldPickup(yaw_motor, state.dt_s, gimbal_torque_))
+				out.command[gimbal_slot_] = gimbal_torque_;
+		} else {
+			gimbal_.Stop();
+		}
 		trigger_.Reset();
 		vision_mode_ = -1;
 		out.enable = true;

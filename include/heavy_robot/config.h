@@ -20,6 +20,8 @@ struct Limits {
 };
 
 struct Options {
+	bool unsynced_slide = false;
+	unsigned head_test_slot = 0; // -J M2, M3, M11 or M13, zero selects normal operation
 	unsigned int cycle_us = 800U;
 	/* 0..kMaxMotorSlots; each board caps it at its own wired count. */
 	unsigned int motor_count = static_cast<unsigned int>(wire::kMaxMotorSlots);

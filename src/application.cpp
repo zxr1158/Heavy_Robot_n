@@ -37,10 +37,12 @@ constexpr unsigned int kStartupPollMs = 20U;
 hr::ControlConfig MakeControlConfig(const hr::Options& options)
 {
 	hr::ControlConfig config{};
+	config.robot.slide.sync_enabled = !options.unsynced_slide;
 	const float front_limit = std::min(options.limits.current_a, 20.0F);
 	for (auto& axis : config.robot.slide.axes) {
 		axis.current_limit_a = std::min(axis.current_limit_a, front_limit);
 	}
+	config.robot.latch.single_limit_nm = std::min(config.robot.latch.single_limit_nm, options.limits.torque_nm);
 	for (auto& motor : config.robot.latch.motors) {
 		motor.limit_nm = std::min(motor.limit_nm, std::min(options.limits.torque_nm, hr::kDm3507Range.t_max));
 	}
@@ -215,6 +217,7 @@ void Application::SnapshotCallback(void* context,
 	std::lock_guard<std::mutex> lock(application->shared_.mutex);
 
 	snapshot.gantry = application->shared_.gantry_status;
+	snapshot.latch = application->shared_.latch_status;
 	snapshot.slave_count =
 		static_cast<std::uint32_t>(application->master_.slave_count());
 	for (std::size_t s = 0U; s < application->master_.slave_count();
@@ -398,6 +401,8 @@ void Application::ConsoleLoop()
 				std::cout << "latch state=" << LatchStateName(latch.state)
 					  << " fault=" << LatchFaultName(latch.fault) << '\n';
 				std::cout << "pickup slide configured=" << slide.configured
+					  << " sync_enabled=" << !options_.unsynced_slide
+					  << " zeroed=" << slide.zeroed
 					  << " armed=" << slide.armed
 					  << " sync_fault=" << slide.sync_fault
 					  << " y_error_rad=" << slide.error_rad[0]

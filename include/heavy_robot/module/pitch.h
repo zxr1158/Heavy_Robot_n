@@ -53,12 +53,14 @@ struct PitchConfig {
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
 	float vision_timeout_s = 1.0F;
+	float pickup_encoder_rad = -0.193F; // Slide mode, raw encoder angle
 };
 
 class Pitch {
 public:
 	void Configure(const PitchConfig& config);
 	void Stop();
+	bool HoldPickup(const JointState& motor, float dt_s, float& torque_nm);
 	bool Armed() const { return armed_; }
 
 	/*
@@ -80,6 +82,9 @@ public:
 		    float& torque_nm);
 
 private:
+	bool holding_pickup_ = false;
+	bool PositionTorque(float mech_rad, float stick_rate, const JointState& motor,
+	                    float dt_s, float& torque_nm);
 	float FrictionFeedforward(float rate_target) const;
 	float ClampAngle(float mech_rad) const;
 	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);

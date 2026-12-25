@@ -511,6 +511,15 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output, bool start
 		for (Pid& pi : speed_pi_) {pi.Reset();}
 	}
 
+	// Only a lost receiver requests a new lift. Releasing the stop switch
+	// alone must not restart a disarmed gantry.
+	if (startup_zero && status_.state == GantryState::Disarmed &&
+	    !robot.remote.valid && status_.zeroed && status_.fault == GantryFault::None) {
+		zero_raise_pending_ = true;
+		zero_stable_s_ = 0.0F;
+		status_.request_result = "remote lost; waiting for reconnect";
+	}
+
 	if (startup_zero && !startup_zero_recorded_ && !status_.OwnsAxes()) {
 		const bool stationary = feedback_ok && std::all_of(velocity_.begin(), velocity_.end(),
 			[this](float v) { return std::fabs(v) <= config_.velocity_tolerance_mm_s; });
@@ -536,16 +545,34 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output, bool start
 
 	HandleRequest(robot, request, support, allow_motion && robot.robot_enabled, feedback_ok);
 
-	if (zero_raise_pending_ && status_.state == GantryState::Idle &&
-	    status_.zeroed && feedback_ok && allow_motion && robot.robot_enabled &&
-	    std::all_of(velocity_.begin(), velocity_.end(),
-			[this](float speed) {return std::fabs(speed) <= config_.velocity_tolerance_mm_s;})) {
-		status_.fault = GantryFault::None;
+	const bool reconnect = status_.state == GantryState::Disarmed && startup_zero;
+	const bool ready = zero_raise_pending_ && status_.zeroed && feedback_ok &&
+		allow_motion && robot.robot_enabled && status_.fault == GantryFault::None &&
+		std::all_of(velocity_.begin(), velocity_.end(),
+			[this](float speed) { return std::fabs(speed) <= config_.velocity_tolerance_mm_s; });
+	if (reconnect && zero_raise_pending_) {
+		zero_stable_s_ = ready && robot.remote.valid && !robot.remote.stop
+			? zero_stable_s_ + dt : 0.0F;
+		if (zero_stable_s_ < config_.settle_s) return;
+
+		// Never retract a raised stair support automatically on reconnect.
+		const float max_height = config_.zero_raise_mm + config_.position_tolerance_mm;
+		const bool elevated = std::any_of(status_.position_mm.begin(), status_.position_mm.end(),
+			[max_height](float mm) { return mm > max_height; });
+		if (elevated || !WithinLimits() ||
+		    std::fabs(status_.position_mm[0] - status_.position_mm[1]) >= config_.sync_stop_mm ||
+		    std::fabs(status_.position_mm[2] - status_.position_mm[3]) >= config_.sync_stop_mm) {
+			zero_raise_pending_ = false;
+			status_.request_result = "reconnect raise blocked: check height and alignment";
+			return;
+		}
+	}
+	if (ready && (status_.state == GantryState::Idle || reconnect)) {
 		status_.fault_sync_error_mm = 0.0F;
 		reference_ = status_.position_mm;
 		for (Pid& pi : speed_pi_) {pi.Reset();}
 		BeginPhase(GantryPhase::ZeroRaise, robot.time_ns);
-		status_.request_result = "zero recorded; auto raising";
+		status_.request_result = reconnect ? "remote restored; auto raising" : "zero recorded; auto raising";
 	}
 
 	if (!status_.CanOutput())

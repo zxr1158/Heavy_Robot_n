@@ -43,6 +43,7 @@ void RemoteDecoder::Reset()
 	last_seq_ = 0U;
 	have_ = false;
 	seq_seen_ = false;
+	wheel_armed_ = false;
 }
 
 RemoteState RemoteDecoder::Map(const Dr16Frame& frame) const
@@ -81,6 +82,19 @@ bool RemoteDecoder::Update(const wire::RemoteSample& sample,
 
 		if (DecodeDr16(sample.data, kDr16FrameBytes, frame)) {
 			decoded_ = Map(frame);
+			decoded_.wheel_raw = frame.wheel;
+			// Some receivers leave the wheel bytes unused. Require a valid
+			// neutral reading after startup, signal loss or an invalid wheel.
+			if (!have_ || now_ns - last_ns_ >= kRemoteTimeoutNs)
+				wheel_armed_ = false;
+			if (decoded_.stop || frame.wheel < kDr16ChannelMin ||
+			    frame.wheel > kDr16ChannelMax) {
+				wheel_armed_ = false;
+			} else {
+				const float wheel = Stick(frame.wheel, mapping_);
+				if (wheel == 0.0F) wheel_armed_ = true;
+				if (wheel_armed_) decoded_.chassis_z = wheel * mapping_.chassis_z_sign;
+			}
 			last_ns_ = now_ns;
 			have_ = true;
 			decoded_now = true;

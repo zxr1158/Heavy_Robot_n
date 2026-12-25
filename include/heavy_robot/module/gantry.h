@@ -58,13 +58,13 @@ struct GantryConfig {
 	//           output_limit, support_bias
 	std::array<GantryAxisConfig, kGantryAxes> axes{{
 		/*左前 --- 3508*/
-		{-1, 19.0F, 125.7F, -10.0F, 240.0F, 10.0F, 1.0F},
+		{-1, 19.0F, 125.7F, -10.0F, 240.0F, 15.0F, 2.0F},
 		/*右前 --- 3508*/
-		{+1, 19.0F, 125.7F, -10.0F, 240.0F, 10.0F, 1.0F},
+		{+1, 19.0F, 125.7F, -10.0F, 240.0F, 15.0F, 2.0F},
 		/*右后 --- cubemars*/
-		{-1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 3.5F},
+		{-1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 4.0F},
 		/*左后 --- cubemars*/
-		{+1, 1.0F, 187.0F , -10.0F, 240.0F, 40.0F, 3.5F},
+		{+1, 1.0F, 187.0F , -10.0F, 240.0F, 40.0F, 4.0F},
 	}}; // front L/R, rear L/R
 	// 四轴各有独立速度环，顺序与 axes 相同（前左、前右、右后、左后）。
 	// 速度误差按电机轴 rad/s 计算。
@@ -78,18 +78,18 @@ struct GantryConfig {
 		{{0.0F, 4.0F}},   // RaiseRear，后组收至 4 mm，前组保持
 		{{0.0F, 207.0F}},   // LowerRear，后组回到最低点
 		{{207.0F, 0.0F}},   // LowerFront，前组回到最低点
-		{{13.0F, 13.0F}},   // LowerAll，四轴回到最低点
+		{{20.0F, 20.0F}},   // LowerAll，四轴回到最低点
 		{{0.0F, 0.0F}},   // Retreat，暂定回最低点，待现场确认
 	}};
 	// 确认零点后四轴自动抬升到的目标高度，mm（0 表示留在零点）。
-	float zero_raise_mm = 13.0F;
+	float zero_raise_mm = 20.0F;
 	float position_kp = 10.0F;          // 1 mm 误差 -> 2 mm/s
 	float pair_sync_kp = 10.0F;
 	float group_sync_kp = 30.0F;
 	float sync_speed_limit = 40.0F;     // <= speed_limit
 
-	float speed_limit = 400.0F;
-	float acceleration = 50.0F;
+	float speed_limit = 200.0F;
+	float acceleration = 40.0F;
 	float stop_acceleration = 30.0F;
 
 	float sync_slow_mm = 15.0F;         // > position_tolerance_mm
@@ -98,7 +98,7 @@ struct GantryConfig {
 	float position_tolerance_mm = 1.5F; // 到位容差；必须 < sync_slow_mm
 	float velocity_tolerance_mm_s = 10.0F; // 后组 12bit 速度 LSB≈0.47 mm/s，实测跳动到 ~4.4
 	float settle_s = 0.2F;             // < phase_timeout_s
-	float phase_timeout_s = 30.0F;
+	float phase_timeout_s = 40.0F;
 	
 	unsigned int feedback_ms = 50U;    // (0, 100]
 	unsigned int support_ms = 3000U;   // 人工确认支撑后留足操作时间

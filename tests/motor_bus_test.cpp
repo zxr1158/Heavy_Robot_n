@@ -65,5 +65,40 @@ int main()
 	tx.can[1][0].dlc = 7U;
 	bus.Update(tx, true, 30U, state);
 	CHECK(joint.sample_count == 2U && joint.feedback_time_ns == 20U);
+	// Exercise the actual slide and front-lift bindings, including shared CAN1.
+	bus.Configure(kLowerBindings.data(), kLowerBindings.size(), kLowerBindings.size());
+	constexpr unsigned channels[] = {1, 1, 3, 3, 1, 1};
+	constexpr unsigned ids[] = {3, 4, 1, 2, 1, 2};
+	for (unsigned i = 0; i < 6; ++i) {
+		const auto slot = 10 + i;
+		const auto ch = channels[i];
+		tx = {};
+		tx.can_count[ch] = 1;
+		CanFrame frame{};
+		frame.id = 0x200 + ids[i];
+		frame.dlc = 8;
+		EncodeRecord(frame, tx.can[ch][0]);
+		bus.Update(tx, true, 100 + i, state);
+		CHECK(state.joints[slot].valid && state.joints[slot].sample_count == 1);
+		CHECK(state.joints[slot].feedback_time_ns == 100 + i);
+	}
+
+	out = {};
+	out.enable = true;
+	out.command_count = kLowerBindings.size();
+	for (unsigned i = 10; i < 16; ++i) out.command[i] = i % 2 ? -5.0F : 5.0F;
+	bus.Encode(out, true, true, true, 110, batch);
+	const std::uint8_t can1[] = {0x10, 0, 0xF0, 0, 0x13, 0x88, 0xEC, 0x78};
+	const std::uint8_t can3[] = {0x10, 0, 0xF0, 0, 0, 0, 0, 0};
+	for (unsigned ch : {1U, 3U}) {
+		unsigned found = 0;
+		for (unsigned i = 0; i < batch.count[ch]; ++i) {
+			const auto& frame = batch.frames[ch][i];
+			if (frame.id != 0x200) continue;
+			++found;
+			CHECK(std::memcmp(frame.data, ch == 1 ? can1 : can3, 8) == 0);
+		}
+		CHECK(found == 1);
+	}
 	return 0;
 }

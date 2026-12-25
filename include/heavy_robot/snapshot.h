@@ -16,6 +16,7 @@
 #include "heavy_robot/gateway/gateway_link.h"
 #include "heavy_robot/model/robot_state.h"
 #include "heavy_robot/module/gantry.h"
+#include "heavy_robot/module/head_latch.h"
 #include "heavy_robot/profile.h"
 #include "heavy_robot/process_data.h"
 
@@ -63,7 +64,8 @@ struct SlaveSnapshot {
 	bool valid = false;
 	std::uint32_t motor_count = 0U; /* active slots on this board */
 	RobotState state{};
-	MotorOutput output{}; /* what the wire layer put on the bus */
+	MotorOutput output{}; /* requested commands before encoding */
+	wire::Rx jog_pdo{}; /* last scheduled jog batch, including empty batches */
 	gateway::GatewayLink::Status gateway{};
 	MasterLinkInfo link{};
 	std::array<CanTiming, wire::kMaxMotorSlots> timing{};
@@ -76,6 +78,7 @@ struct SlaveSnapshot {
 };
 
 struct MasterSnapshot {
+	LatchStatus latch{};
 	GantryStatus gantry{};
 	std::uint32_t slave_count = 0U;
 	std::array<SlaveSnapshot, kMaxSlaves> slaves{};

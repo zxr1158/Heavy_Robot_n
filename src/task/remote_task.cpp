@@ -45,16 +45,17 @@ void RemoteTask::Reset()
 void RemoteTask::Update(const RobotState& state, TaskOutput& out)
 {
 	out = TaskOutput{};
-	if (!state.operational || !state.link_up || !state.robot_enabled ||!state.remote.valid) 
+	if (!state.operational || !state.link_up || !state.robot_enabled ||
+	    !state.remote.valid || state.remote.stop)
 	{
 		armed_ = false;
 		return;
 	}
 	TaskOutput candidate{};
-	/* Remote x strafes; remote y drives forward/backward; no spin input. */
+	/* Remote x strafes; remote y drives forward/backward; the side dial controls rotation. */
 	candidate.chassis.x =ApplyDeadband(state.remote.chassis_y, config_.deadband);
 	candidate.chassis.y =ApplyDeadband(state.remote.chassis_x, config_.deadband);
-	candidate.chassis.z = 0.0F;
+	candidate.chassis.z = state.remote.chassis_z; // Already deadbanded by RemoteDecoder.
 	candidate.gimbal.yaw =ApplyDeadband(state.remote.gimbal_yaw, config_.deadband);
 	if (state.head_control == HeadControl::Slide) {
 		candidate.gimbal.slide_pitch = ApplyDeadband(state.remote.left_y, config_.deadband);

@@ -62,6 +62,7 @@ void Pitch::Stop()
 {
 	rate_pid_.Reset();
 	target_rad_ = 0.0F;
+	holding_pickup_ = false;
 	armed_ = false;
 	/* Drop samples queued while stopped; only new samples may act. */
 	vision_seq_seen_ = vision_seq_.load(std::memory_order_acquire);
@@ -113,6 +114,7 @@ float Pitch::ClampAngle(float mech_rad) const
 
 bool Pitch:: Update(float stick, const JointState& motor, float dt_s,float& torque_nm)
 {
+	if (holding_pickup_) Stop();
 	torque_nm = 0.0F;
 	if (!(dt_s > 0.0F) || !motor.valid || !std::isfinite(motor.pos_total_rad) ||
 	    !std::isfinite(motor.vel_rad_s)) {Stop();return false;}
@@ -168,10 +170,37 @@ bool Pitch:: Update(float stick, const JointState& motor, float dt_s,float& torq
 	}
 	target_rad_ = target;
 
-	/* ---(角度由遥杆积分)角度误差-->速度目标-->力矩输出--- */
+	const float stick_rate = vision_active ? 0.0F :
+		config_.torque_sign * config_.stick_sign * stick * config_.stick_rate_rad_s;
+	return PositionTorque(mech_rad, stick_rate, motor, dt_s, torque_nm);
+}
+
+bool Pitch::HoldPickup(const JointState& motor, float dt_s, float& torque_nm)
+{
+	torque_nm = 0;
+	const float mech_rad = motor.pos_total_rad - config_.offset_rad;
+	if (!motor.valid || !(dt_s > 0 && dt_s <= 0.01F) ||
+	    !std::isfinite(config_.pickup_encoder_rad) || !std::isfinite(mech_rad) || !std::isfinite(motor.vel_rad_s)) {
+		Stop();
+		return false;
+	}
+	if (!holding_pickup_) {
+		Stop();
+		holding_pickup_ = true;
+		armed_ = true;
+		target_rad_ = ClampAngle(mech_rad);
+	}
+	const float step = 0.4F * dt_s;
+	const float goal = ClampAngle(config_.pickup_encoder_rad - config_.offset_rad);
+	target_rad_ = ClampAngle(target_rad_ + std::clamp(goal - target_rad_, -step, step));
+	return PositionTorque(mech_rad, 0, motor, dt_s, torque_nm);
+}
+
+bool Pitch::PositionTorque(float mech_rad, float stick_rate, const JointState& motor,
+                           float dt_s, float& torque_nm)
+{
 	const float sign = config_.torque_sign;
-	const float error = sign * (target - mech_rad);
-	const float stick_rate = vision_active ? 0.0F: sign * config_.stick_sign * stick *config_.stick_rate_rad_s;
+	const float error = sign * (target_rad_ - mech_rad);
 	const float rate_target = std::clamp(config_.angle_kp * error + stick_rate,-config_.max_rate_rad_s, config_.max_rate_rad_s);
 	const float pid_torque =rate_pid_.Step(rate_target, sign * motor.vel_rad_s, dt_s);
 	/*重力补偿*/

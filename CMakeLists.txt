@@ -44,6 +44,7 @@ add_library(heavy_robot_core STATIC
   src/module/gantry.cpp
   src/module/head_slide.cpp
   src/module/head_latch.cpp
+  src/module/head_jog.cpp
   src/module/heading_follow.cpp
   # task/: decides what the robot should do from the reported state
   src/task/remote_task.cpp
@@ -96,6 +97,10 @@ if(BUILD_TESTING)
   add_executable(head_slide_test tests/head_slide_test.cpp)
   target_link_libraries(head_slide_test PRIVATE heavy_robot_core)
   add_test(NAME head_slide_test COMMAND head_slide_test)
+
+  add_executable(remote_wheel_test tests/remote_wheel_test.cpp)
+  target_link_libraries(remote_wheel_test PRIVATE heavy_robot_core)
+  add_test(NAME remote_wheel_test COMMAND remote_wheel_test)
 
   add_executable(motor_bus_test tests/motor_bus_test.cpp)
   target_link_libraries(motor_bus_test PRIVATE heavy_robot_core)
