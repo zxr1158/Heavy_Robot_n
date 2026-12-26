@@ -42,10 +42,7 @@ hr::ControlConfig MakeControlConfig(const hr::Options& options)
 	for (auto& axis : config.robot.slide.axes) {
 		axis.current_limit_a = std::min(axis.current_limit_a, front_limit);
 	}
-	config.robot.latch.single_limit_nm = std::min(config.robot.latch.single_limit_nm, options.limits.torque_nm);
-	for (auto& motor : config.robot.latch.motors) {
-		motor.limit_nm = std::min(motor.limit_nm, std::min(options.limits.torque_nm, hr::kDm3507Range.t_max));
-	}
+	config.robot.latch.limit_nm = std::min(config.robot.latch.limit_nm, options.limits.torque_nm);
 	const float rear_limit = std::min(options.limits.torque_nm, hr::kCubeMarsRange.t_max);
 	for (std::size_t i = 0; i < hr::kGantryAxes; ++i) {
 		auto& axis = config.robot.gantry.axes[i];

@@ -103,8 +103,46 @@ int main()
 	auto& a = state.joints[2];
 	auto& b = state.joints[3];
 	a.valid = b.valid = true;
-	a.pos_total_rad = 2.2F;
-	b.pos_total_rad = -2.2F;
+	// Exercise the normal S1 path with four fresh lift encoders.
+	{
+		auto sim = state;
+		sim.remote.left_switch = kDr16SwMid;
+		sim.joints[2].dm_header = 0x12;
+		sim.joints[3].dm_header = 0x13;
+		RobotControl control(cfg, kBoard1MotorRoles, kBoard1MotorRoleCount);
+		MotorOutput output{};
+		const auto& lift = control.GetGantryStatus();
+		const GantrySlots slots{{14, 15, 4, 5}};
+		auto tick = [&](unsigned sw, unsigned cycles, float height) {
+			sim.remote.stop_switch = sw;
+			for (unsigned i = 0; i < slots.size(); ++i) {
+				const auto& axis = cfg.gantry.axes[i];
+				auto& joint = sim.joints[slots[i]];
+				joint.valid = true;
+				joint.pos_total_rad = height * 6.283185307F * axis.reduction /
+					(axis.direction * axis.mm_per_turn);
+			}
+			for (unsigned i = 0; i < cycles; ++i) {
+				sim.time_ns += 1000000;
+				for (auto& joint : sim.joints) joint.feedback_time_ns = sim.time_ns;
+				control.Step(sim, output);
+			}
+		};
+		const float base = cfg.gantry.zero_raise_mm;
+		tick(kDr16SwMid, 250, 0);
+		tick(kDr16SwMid, 2000, base);
+		CHECK(lift.state == GantryState::Holding && lift.phase == GantryPhase::ZeroRaise);
+		tick(kDr16SwUp, 500, base);
+		CHECK(lift.phase == GantryPhase::LatchRaise && lift.state == GantryState::Moving);
+		CHECK(output.command[2] == 2.0F && output.command[3] == 2.0F);
+		tick(kDr16SwMid, 2000, base + 10);
+		CHECK(lift.state == GantryState::Holding && lift.fault == GantryFault::None);
+		tick(kDr16SwUp, 500, base + 10);
+		CHECK(lift.phase == GantryPhase::LatchReturn && lift.state == GantryState::Moving);
+		CHECK(output.command[2] == -2.0F && output.command[3] == -2.0F);
+		tick(kDr16SwMid, 2000, base);
+		CHECK(lift.state == GantryState::Holding && lift.fault == GantryFault::None);
+	}
 	RobotControl drive(cfg, kBoard1MotorRoles, kBoard1MotorRoleCount);
 	MotorOutput out{};
 	auto step = [&](unsigned sw, unsigned cycles = 1) {
@@ -116,52 +154,86 @@ int main()
 		}
 	};
 	auto off = [&]() { return out.command[2] == 0 && out.command[3] == 0; };
-	// Normal Slide mode, only CAN3 ID 3 connected.
-	a.valid = false;
+	// Verify both MIT torque words in the same CAN3 batch.
+	gateway::MotorBus latch_bus;
+	latch_bus.Configure(kLowerBindings.data(), kLowerBindings.size(), kLowerBindings.size());
+	auto lock_frames = [&](int m2, int m3) {
+		gateway::CanBatch batch{};
+		latch_bus.Encode(out, true, false, true, state.time_ns, batch);
+		int codes[2] = {-1, -1};
+		for (unsigned i = 0; i < batch.count[3]; ++i) {
+			const auto& frame = batch.frames[3][i];
+			if (frame.id == 2 || frame.id == 3)
+				codes[frame.id - 2] = (frame.data[6] << 8) | frame.data[7];
+		}
+		return codes[0] == m2 && codes[1] == m3;
+	};
+	// Neither encoder position selects the direction. Deliberately
+	// keep the multi-turn feedback outside the physical travel range.
+	a.pos_total_rad = -4.9F;
+	b.pos_total_rad = 5.0F;
+	a.pos_rad = 1.40F;
+	a.dm_header = 0x02;
 	b.dm_header = 0x03;
 	b.pos_rad = -1.300F;
 	state.remote.left_switch = kDr16SwMid;
 	step(kDr16SwUp);
 	CHECK(off() && out.dm_enable_request.none());
 	step(kDr16SwMid);
+	CHECK(off() && out.dm_enable_request.test(3) && out.dm_enable_request.test(2));
+	a.dm_header = 0x12;
+	step(kDr16SwMid);
 	CHECK(off() && out.dm_enable_request.test(3) && out.inhibited[2]);
 	b.dm_header = 0x13;
 	step(kDr16SwUp);
 	CHECK(off()); // no enabled feedback at centre yet
 	step(kDr16SwMid);
-	CHECK(off() && drive.GetLatchStatus().state == LatchState::Open);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::ReadyToClose);
 	step(kDr16SwUp);
-	CHECK(out.enable && out.command[3] > 0 && !out.inhibited[3] && out.inhibited[2]);
+	CHECK(out.enable && out.command[3] > 0 && !out.inhibited[3] && !out.inhibited[2] && out.command[2] == 0.05F);
 	CHECK(out.command[3] == 0.05F);
 	b.pos_rad = 0.014F;
 	step(kDr16SwMid, 9);
 	CHECK(out.command[3] == 0.05F);
 	step(kDr16SwMid);
-	CHECK(out.command[3] == 0.10F);
+	CHECK(out.command[3] == 0.10F && out.command[2] == 0.10F);
 	step(kDr16SwMid, 379);
 	CHECK(out.command[3] < 2.0F && out.command[3] > 1.9F);
 	step(kDr16SwMid);
 	CHECK(out.command[3] == 2.0F);
+	CHECK(out.command[2] == 2.0F && lock_frames(0xB31, 0xB31));
+	a.pos_rad = 2.80F;
+	step(kDr16SwMid);
+	CHECK(out.command[2] == 2.0F && !out.inhibited[2] && out.command[3] == 2.0F);
+	CHECK(lock_frames(0xB31, 0xB31));
+	a.pos_rad = 2.85F;
 	b.pos_rad = 0.051F;
-	step(kDr16SwMid, 1999);
+	step(kDr16SwMid, 1998);
+	CHECK(lock_frames(0xB31, 0xB31));
 	CHECK(out.command[3] == 2.0F && drive.GetLatchStatus().state == LatchState::Closing);
 	step(kDr16SwMid);
-	CHECK(off() && drive.GetLatchStatus().state == LatchState::Closed);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	CHECK(out.enable && lock_frames(0x7FF, 0x7FF) && drive.GetLatchStatus().fault == LatchFault::None);
 	step(kDr16SwMid);
+	CHECK(drive.GetLatchStatus().state == LatchState::ReadyToOpen);
 	step(kDr16SwUp);
-	CHECK(out.command[3] == -0.05F && out.command[2] == 0);
+	CHECK(out.command[3] == -0.05F && out.command[2] == -0.05F);
 	b.pos_rad = -0.901F;
 	step(kDr16SwUp, 390);
-	CHECK(out.command[3] == -2.0F);
+	CHECK(out.command[3] == -2.0F && lock_frames(0x4CD, 0x4CD));
+	a.pos_rad = 1.35F;
+	b.pos_rad = -1.35F;
 	step(kDr16SwUp, 1999);
+	CHECK(lock_frames(0x4CD, 0x4CD));
 	CHECK(out.command[3] == -2.0F && drive.GetLatchStatus().state == LatchState::Opening);
 	step(kDr16SwUp);
-	CHECK(off() && drive.GetLatchStatus().state == LatchState::Open);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
 	step(kDr16SwMid);
 	step(kDr16SwUp);
 	b.valid = false;
 	step(kDr16SwUp);
 	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Feedback);
+	CHECK(lock_frames(0x7FF, 0x7FF));
 	b.valid = true;
 	step(kDr16SwMid);
 	step(kDr16SwUp);
@@ -171,16 +243,29 @@ int main()
 	step(kDr16SwUp);
 	b.pos_rad = -1.32F;
 	step(kDr16SwUp);
-	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Travel);
+	CHECK(out.command[2] > 0 && out.command[2] == out.command[3]);
 	drive.Reset();
+	a.pos_rad = 2.80F;
 	b.pos_rad = 0.050F;
 	step(kDr16SwMid);
 	step(kDr16SwUp, 2390);
 	CHECK(out.command[3] == 2.0F);
 	step(kDr16SwUp);
-	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Contact);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	CHECK(drive.GetLatchStatus().fault == LatchFault::None);
+	CHECK(lock_frames(0x7FF, 0x7FF));
+	// The held switch cannot retrigger. The next deliberate edge opens
+	// even when neither encoder confirms closure.
+	a.pos_rad = 1.40F;
+	b.pos_rad = -1.0F;
+	step(kDr16SwUp, 500);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	step(kDr16SwMid);
+	step(kDr16SwUp);
+	CHECK(out.command[2] == -0.05F && out.command[3] == -0.05F);
+	a.pos_rad = 2.80F;
 	// A lower -t limit starts the hold earlier. An emergency stop cancels it.
-	cfg.latch.single_limit_nm = 0.20F;
+	cfg.latch.limit_nm = 0.20F;
 	drive.Configure(cfg, kBoard1MotorRoles, kBoard1MotorRoleCount);
 	b.pos_rad = 0.12F;
 	step(kDr16SwMid);
@@ -196,74 +281,85 @@ int main()
 	step(kDr16SwUp, 2030);
 	CHECK(out.command[3] == 0.20F);
 	step(kDr16SwUp);
-	CHECK(off() && drive.GetLatchStatus().state == LatchState::Closed);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
 	step(kDr16SwMid);
 	step(kDr16SwUp);
 	CHECK(out.command[3] < 0 && drive.GetLatchStatus().state == LatchState::Opening);
-	b.pos_rad = -0.900F; // Equality does not count as open.
+	a.pos_rad = 1.40F;
+	b.pos_rad = -0.900F;
 	step(kDr16SwUp, 2030);
-	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Contact);
-	a.valid = true;
-	cfg.latch.single_m3 = false;
-
-	// Mirrored test fixtures only. No mechanical calibration is assumed on the robot.
-	cfg.latch.motors[0] = {1.15F, 2.5F, 2.1F, 2.3F, 1.2F, 1.6F, 1, 1.2F};
-	cfg.latch.motors[1] = {-2.5F, -1.15F, -2.3F, -2.1F, -1.6F, -1.2F, 1, 1.2F};
-	cfg.latch.confirm_ms = 20;
-	cfg.latch.timeout_ms = 120;
-	drive.Configure(cfg, kBoard1MotorRoles, kBoard1MotorRoleCount);
-	step(kDr16SwUp);
-	CHECK(off());
-	step(kDr16SwMid);
-	step(kDr16SwUp, 10);
-	CHECK(out.enable && out.command[2] == -0.5F && out.command[3] == 0.5F);
-	CHECK(!drive.TriggerActive() && out.command[1] == 0);
-	step(kDr16SwUp, 11);
-	CHECK(out.command[2] == -1.2F && out.command[3] == 1.2F);
-	a.pos_total_rad = 1.4F;
-	b.pos_total_rad = -1.4F;
-	a.torque_nm = -1;
-	step(kDr16SwUp, 21);
-	CHECK(out.command[2] == 0 && out.command[3] > 0);
-	b.torque_nm = 1;
-	step(kDr16SwUp, 30);
-	CHECK(off() && drive.GetLatchStatus().state == LatchState::Closed);
-	step(kDr16SwMid);
-	step(kDr16SwUp);
-	CHECK(out.command[2] > 0 && out.command[3] < 0);
-	a.pos_total_rad = 2.2F;
-	b.pos_total_rad = -2.2F;
-	a.torque_nm = 1;
-	b.torque_nm = -1;
-	step(kDr16SwMid, 21);
-	CHECK(drive.GetLatchStatus().state == LatchState::Open);
-	CHECK(out.command[2] == 0.05F && out.command[3] == -0.05F);
-	state.head_control = HeadControl::Waiting;
-	step(kDr16SwUp);
-	CHECK(off());
-	state.head_control = HeadControl::Slide;
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	CHECK(drive.GetLatchStatus().fault == LatchFault::None);
+	// The other side must never continue after a lock fault.
 	auto start = [&]() {
 		drive.Reset();
+		a.pos_rad = 1.8F;
+		b.pos_rad = -0.5F;
 		step(kDr16SwMid);
 		step(kDr16SwUp);
 	};
 	start();
-	b.valid = false;
+	CHECK(out.command[2] == 0.05F && out.command[3] == 0.05F);
+	CHECK(!drive.TriggerActive() && out.command[1] == 0);
+	a.valid = false;
 	step(kDr16SwUp);
 	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Feedback);
-	b.valid = true;
-	start();
-	b.pos_total_rad = -2.6F;
+	drive.Reset();
+	step(kDr16SwMid);
 	step(kDr16SwUp);
-	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Travel);
-	b.pos_total_rad = -2.2F;
+	CHECK(off()); // no one-sided start, even after feedback returns
+	a.valid = true;
+	step(kDr16SwUp);
+	CHECK(off());
+	for (unsigned bad : {0x02U, 0x13U, 0x82U}) {
+		start();
+		a.dm_header = bad;
+		step(kDr16SwUp);
+		CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Feedback);
+		a.dm_header = 0x12;
+	}
+	for (float angle : {1.399F, 2.801F}) {
+		start();
+		a.pos_rad = angle;
+		step(kDr16SwMid);
+		CHECK(out.command[2] > 0 && out.command[2] == out.command[3]);
+	}
 	start();
-	step(kDr16SwMid, 120);
+	b.pos_rad = 0.051F;
+	step(kDr16SwMid, 2030);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	CHECK(drive.GetLatchStatus().fault == LatchFault::None);
+	start();
+	a.pos_rad = 2.80F;
+	step(kDr16SwMid);
+	a.pos_rad = 2.75F;
+	step(kDr16SwMid);
+	CHECK(out.command[2] > 0 && out.command[2] == out.command[3]);
+	state.head_control = HeadControl::Waiting;
+	step(kDr16SwUp);
+	CHECK(off());
+	state.head_control = HeadControl::Slide;
+	start();
+	state.time_ns += 11000000;
+	b.feedback_time_ns = state.time_ns;
+	drive.Step(state, out);
+	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Feedback);
+	start();
+	a.pos_rad = 2.79995F;
+	b.pos_rad = 0.051F;
+	step(kDr16SwUp, 2029);
+	state.time_ns += 1000000;
+	b.feedback_time_ns = state.time_ns;
+	drive.Step(state, out);
+	// No waiting for an extra feedback sample once peak hold expires.
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	step(kDr16SwUp);
+	CHECK(off() && drive.GetLatchStatus().state == LatchState::Idle);
+	start();
+	step(kDr16SwMid);
+	state.time_ns += 4000000000ULL;
+	step(kDr16SwMid);
 	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Timeout);
-	start();
-	a.torque_nm = -1;
-	step(kDr16SwMid, 21);
-	CHECK(off() && drive.GetLatchStatus().fault == LatchFault::Contact);
 	start();
 	state.remote.stop = true;
 	state.robot_enabled = false;

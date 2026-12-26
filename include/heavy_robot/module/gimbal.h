@@ -62,7 +62,7 @@ struct GimbalConfig {
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
 	float vision_timeout_s = 1.0F;
-	float pickup_encoder_rad = -1.093F; // Slide mode, raw encoder angle
+	float pickup_encoder_rad = -1.120F; // Slide mode, raw encoder angle
 };
 
 class Gimbal {

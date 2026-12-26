@@ -54,6 +54,7 @@ add_library(heavy_robot_core STATIC
   # gateway/: raw CAN frames <-> motors (the only code that knows CAN)
   src/gateway/frame.cpp
   src/gateway/gateway_link.cpp
+  src/gateway/head_handshake.cpp
   src/gateway/motor_bus.cpp
   src/gateway/slave_channel.cpp
   # sensors/: raw DR16 / IMU samples -> RemoteState / ImuState
@@ -90,6 +91,10 @@ target_compile_options(heavy_robot PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(head_handshake_test tests/head_handshake_test.cpp)
+  target_link_libraries(head_handshake_test PRIVATE heavy_robot_core)
+  add_test(NAME head_handshake_test COMMAND head_handshake_test)
+
   add_executable(head_latch_test tests/head_latch_test.cpp)
   target_link_libraries(head_latch_test PRIVATE heavy_robot_core)
   add_test(NAME head_latch_test COMMAND head_latch_test)

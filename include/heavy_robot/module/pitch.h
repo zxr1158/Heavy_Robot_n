@@ -53,7 +53,7 @@ struct PitchConfig {
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
 	float vision_timeout_s = 1.0F;
-	float pickup_encoder_rad = -0.193F; // Slide mode, raw encoder angle
+	float pickup_encoder_rad = -0.280F; // Slide mode, raw encoder angle
 };
 
 class Pitch {

@@ -40,7 +40,7 @@ inline constexpr MotorRange kC620Range{};
  *   slot 1..2   C620 friction wheels, CAN1 IDs 1 and 2 (0x201, 0x202)
  */
 inline constexpr std::array<MotorBinding, 3> kUpperBindings{{
-	{0U, MotorProtocol::DmMit, 1U, 0x02U, 0x12U, kDm4340Range},
+	{0U, MotorProtocol::DmMit, 3U, 0x02U, 0x12U, kDm4340Range},
 	{1U, MotorProtocol::C620, 1U, 1U, 0x201U, kC620Range},
 	{2U, MotorProtocol::C620, 1U, 2U, 0x202U, kC620Range},
 }};

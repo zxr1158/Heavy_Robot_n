@@ -13,6 +13,7 @@
 #include "heavy_robot/module/friction.h"
 #include "heavy_robot/module/gantry.h"
 #include "heavy_robot/module/pitch.h"
+#include "heavy_robot/sensors/dr16.h"
 
 namespace {
 
@@ -1044,7 +1045,7 @@ void CheckVisionFeedMode()
 	};
 	/* Arm the remote with one zero cycle. */
 	step();
-	robot.remote.left_switch = 1U;
+	robot.remote.left_switch = sensors::kDr16SwUp;
 	step();
 	Check(output.command[1] != 0.0F && control.TriggerActive(),
 	      "remote switch must run the feed wheel");
@@ -1052,8 +1053,18 @@ void CheckVisionFeedMode()
 	const float expected_period =
 		kDt + config.trigger.hold_duration_s +
 		config.trigger.feed_interval_s + config.trigger.fill_detect_s;
+	for (auto sw : {sensors::kDr16SwMid, sensors::kDr16SwDown}) {
+		robot.remote.left_switch = sw;
+		for (auto mode : {1U, 2U}) {
+			control.SetVisionMode(mode);
+			step();
+			Check(output.command[1] == 0 && !control.TriggerActive() &&
+			      control.VisionModeValue() == static_cast<std::int8_t>(mode),
+			      "remote switch must inhibit vision preparation and feed");
+		}
+	}
+	robot.remote.left_switch = sensors::kDr16SwUp;
 	control.SetVisionMode(1U);
-	robot.remote.left_switch = 0U;
 	step();
 	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
 	      control.TriggerActive(),
@@ -1094,6 +1105,16 @@ void CheckVisionFeedMode()
 	      std::fabs(static_cast<float>(period_steps) * kDt - expected_period) <= 0.05F,
 	      "vision mode 2 must keep firing at the configured period");
 
+	robot.remote.left_switch = sensors::kDr16SwMid;
+	step();
+	Check(output.command[1] == 0 && !control.TriggerActive(),
+	      "releasing the switch during vision feed must cut torque immediately");
+	robot.remote.left_switch = sensors::kDr16SwUp;
+	control.SetVisionMode(2U);
+	step();
+	Check(output.command[1] == config.trigger.fill_torque_nm && control.TriggerActive(),
+	      "reopening the switch must restart fill detection");
+
 	/* 0→2 同样走启动分支：先填满检测，填满后立即开火。 */
 	control.SetVisionMode(0U);
 	step();
@@ -1119,7 +1140,7 @@ void CheckVisionFeedMode()
 	      "vision mode 2 must fire immediately after fill detection");
 
 	/* Fresh mode 0 cuts torque even while the remote switch is pressed. */
-	robot.remote.left_switch = 1U;
+	robot.remote.left_switch = sensors::kDr16SwUp;
 	control.SetVisionMode(0U);
 	step();
 	Check(output.command[1] == 0.0F && !control.TriggerActive(),
@@ -1134,6 +1155,10 @@ void CheckVisionFeedMode()
 	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
 	      control.TriggerActive(),
 	      "remote switch must take over after vision mode expires");
+	robot.remote.left_switch = sensors::kDr16SwMid;
+	step();
+	Check(output.command[1] == 0 && !control.TriggerActive(),
+	      "remote release must also stop manual feed after vision timeout");
 }
 
 void CheckFeedDeadline()
