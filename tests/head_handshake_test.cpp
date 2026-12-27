@@ -17,7 +17,8 @@ int main()
 	constexpr std::uint8_t marker[8] = {0xA5,0xA5,0xA5,0xA5,0xA5,0xA5,0xA5,0xA5};
 	wire::Tx tx{};
 	tx.seq = 44;
-	tx.can_ready = 2;
+	tx.can_ready = (1U << 1) | (1U << 2) | (1U << 3);
+	CHECK(kUpperFrictionMask == (1U << 2));
 	auto& frame = tx.can[1][2];
 	frame.dlc = 8;
 	std::memcpy(frame.data, marker, 8);
@@ -60,7 +61,8 @@ int main()
 	state.control_on = state.operational = state.robot_enabled = state.link_up = state.remote.valid = true;
 	HeadSelector selector;
 	auto select = [&]() {
-		state.head_control = selector.Update(state, board.motor_roles, board.motor_role_count, true, 0.05F);
+		state.head_control = selector.Update(state, board.motor_roles, board.motor_role_count,
+			(channel.status().can_ready & kUpperFrictionMask) == kUpperFrictionMask, 0.05F);
 		return state.head_control;
 	};
 	CHECK(select() == HeadControl::Waiting);
@@ -76,17 +78,21 @@ int main()
 		state.time_ns += 600000;
 	};
 	const std::uint8_t idle[3]{};
+	auto motor_commands = [&]() {
+		return rx.can_count[0] == 0 && rx.can_count[2] == 1 && rx.can_count[3] == 1 &&
+			rx.can[3][0].id == 0x02 && rx.can[2][0].id == 0x200;
+	};
 	auto quiet = [&]() {
-		return rx.can_count[1] == 1 && rx.can[1][0].id == 0x200 &&
+		return rx.can_count[1] == 0 && motor_commands() &&
 			std::memcmp(rx.uart2, idle, 3) == 0;
 	};
 	auto uart_only = [&]() {
-		return rx.can_count[1] == 1 && rx.can[1][0].id == 0x200 &&
+		return rx.can_count[1] == 0 && motor_commands() &&
 			std::memcmp(rx.uart2, marker, 3) == 0;
 	};
 	auto reply = [&]() {
-		const auto& f = rx.can[1][1];
-		return !std::memcmp(rx.uart2, marker, 3) && rx.can_count[1] == 2 && rx.can[1][0].id == 0x200 &&
+		const auto& f = rx.can[1][0];
+		return !std::memcmp(rx.uart2, marker, 3) && rx.can_count[1] == 1 && motor_commands() &&
 			f.id == 1 && !f.flags && f.dlc == 8 && std::memcmp(f.data, marker, 8) == 0;
 	};
 	step(kDr16SwMid, false);
@@ -100,27 +106,33 @@ int main()
 	CHECK(uart_only() && !handshake.status().can_active);
 	CHECK(rx.ack_valid == 1 && rx.ack_seq == tx.seq && rx.seq == 5);
 	CHECK(!std::memcmp(reinterpret_cast<const std::uint8_t*>(&rx) + 13, marker, 3));
-	for (int cycle = 1; cycle <= 35000; ++cycle) {
+	for (int cycle = 1; cycle <= 5000; ++cycle) {
 		step(kDr16SwMid, false);
-		const bool due = (cycle * 600 / 10000) != ((cycle - 1) * 600 / 10000);
-		if (cycle * 600 < 20000000) {
+		const bool due = (cycle * 600 / 1000) != ((cycle - 1) * 600 / 1000);
+		if (cycle * 600 < 2000000) {
 			CHECK(!handshake.status().can_active && handshake.status().can_replies == 0);
 			CHECK(uart_only());
 		} else {
 			CHECK(handshake.status().can_active && (due ? reply() : uart_only()));
 		}
 	}
-	CHECK(handshake.status().uart_requests == 35001 && handshake.status().can_replies == 101);
+	CHECK(handshake.status().uart_requests == 5001 && handshake.status().can_replies == 1001);
 	CHECK(!handshake.status().heartbeat_online && handshake.status().active);
 	CHECK(handshake.status().heartbeat_count == 1);
-	// Feed both actual C620 feedback IDs, then release the pickup switch.
+	// Feed both C620s on CAN2 and pitch on CAN3, then release the pickup switch.
 	++tx.seq;
-	tx.can_count[1] = 2;
-	tx.can[1][0].id = 0x201;
-	tx.can[1][1].id = 0x202;
-	tx.can[1][0].dlc = tx.can[1][1].dlc = 8;
+	tx.can_count[1] = 0;
+	tx.can_count[2] = 2;
+	tx.can_count[3] = 1;
+	tx.can[2][0].id = 0x201;
+	tx.can[2][1].id = 0x202;
+	tx.can[2][0].dlc = tx.can[2][1].dlc = 8;
+	tx.can[3][0].id = 0x12;
+	tx.can[3][0].dlc = 8;
+	tx.can[3][0].data[0] = 0x12;
 	const auto remote = state.remote;
 	CHECK(channel.Update(tx, state.time_ns, state));
+	CHECK(state.joints[0].valid && state.joints[1].valid && state.joints[2].valid);
 	state.remote = remote;
 	state.remote.left_switch = kDr16SwUp;
 	CHECK(select() == HeadControl::Waiting);
@@ -128,13 +140,13 @@ int main()
 	step(kDr16SwUp, false);
 	CHECK(reply());
 	step(kDr16SwMid, false);
-	CHECK(uart_only() && handshake.status().active);
+	CHECK(reply() && handshake.status().active);
 	CHECK(select() == HeadControl::Gimbal);
 	state.time_ns += 10000000;
 	step(kDr16SwMid, false);
 	CHECK(reply() && handshake.status().active);
 	step(kDr16SwUp, true);
-	CHECK(uart_only()); // Gimbal S2 must not restart the timer.
+	CHECK(reply()); // Gimbal S2 must not restart the timer.
 	// The heartbeat can also fall between regular motor command cycles.
 	state.time_ns += 10000000;
 	channel.Frame(output, true, true, false, state.time_ns, rx);
@@ -159,7 +171,7 @@ int main()
 	step(kDr16SwMid, true);
 	step(kDr16SwUp, false);
 	CHECK(uart_only() && !handshake.status().can_active);
-	state.time_ns += 2000000000ULL;
+	state.time_ns += 1000000000ULL;
 	step(kDr16SwMid, false);
 	CHECK(uart_only());
 	state.remote.valid = false;
@@ -172,10 +184,10 @@ int main()
 	const auto restarted = state.time_ns;
 	step(kDr16SwUp, false);
 	CHECK(uart_only());
-	state.time_ns = restarted + 19999999999ULL;
+	state.time_ns = restarted + 1999999999ULL;
 	step(kDr16SwMid, false);
 	CHECK(uart_only());
-	state.time_ns = restarted + 20000000000ULL;
+	state.time_ns = restarted + 2000000000ULL;
 	step(kDr16SwMid, false);
 	CHECK(reply());
 	// Observe a 100 Hz source with no remote. Repeated PDO cycles add no samples.

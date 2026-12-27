@@ -64,6 +64,8 @@ struct RobotControlConfig {
 	HeadingFollowConfig follow{};
 	PidGains wheel_speed{0.01F, 0.02F, 0.0F};
 	std::array<float, 2> stair_rear_current_a{3.0F, -3.0F}; // signed motor currents: C-2, C-3
+	float stair_forward_m_s = 0.1F; // RaiseFront 保持阶段
+	float stair_rear_limit_a = 5.0F;
 	float wheel_current_limit_a = 20.0F;
 	float wheel_integral_limit_a = 10.0F;
 	GantryConfig gantry{};
@@ -115,6 +117,8 @@ public:
 
 private:
 	void ResetMotion();
+	void DriveStairRear(const RobotState& state, MotorOutput& out);
+	std::array<Pid, 2> stair_rear_pid_{};
 	enum class Search { Off, Rear, Front, Unload, Blocked };
 	struct LegSample {
 		std::uint32_t last = 0;

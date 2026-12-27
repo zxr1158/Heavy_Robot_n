@@ -9,8 +9,8 @@ namespace hr::gateway {
 namespace {
 constexpr std::size_t kCan1 = 1;
 constexpr std::uint8_t kMarker = 0xA5;
-constexpr std::uint64_t kCanDelayNs = 20000000000ULL;
-constexpr std::uint64_t kPeriodNs = 10000000ULL;
+constexpr std::uint64_t kCanDelayNs = 2000000000ULL;
+constexpr std::uint64_t kPeriodNs = 1000000ULL;
 }
 
 unsigned HeadHandshake::CountHeartbeats(const wire::Tx& tx)
@@ -64,7 +64,7 @@ void HeadHandshake::Update(const RobotState& state, bool enabled, unsigned heart
 		return;
 	}
 
-	// Only Slide can start the supply. Keep the 10 ms heartbeat independent
+	// Only Slide can start the supply. Keep the 1 ms heartbeat independent
 	// of S2 and mode once latched, including Waiting -> Gimbal handover.
 	const bool slide = state.head_control == HeadControl::Slide;
 	if (!status_.active) {

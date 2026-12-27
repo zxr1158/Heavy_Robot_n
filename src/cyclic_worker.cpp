@@ -19,6 +19,7 @@
 #include "heavy_robot/control/launcher_control.h"
 #include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/ethercat_master.h"
+#include "heavy_robot/gateway/board_layout.h"
 #include "heavy_robot/gateway/slave_channel.h"
 #include "heavy_robot/gateway/head_handshake.h"
 #include "heavy_robot/model/robot_state.h"
@@ -383,10 +384,10 @@ void CyclicWorker::Run()
 		if (pitch_board < master_.slave_count()) {
 			const auto& upper = master_.instance(pitch_board);
 			const auto& link = channels[pitch_board].status();
-			// Both upper friction wheels share CAN1.
+			// Check the friction wheel channels defined in kUpperBindings.
 			head_control = head_selector.Update(robot_states[pitch_board],
 				upper.motor_roles, upper.motor_role_count,
-				link.fresh && (link.can_ready & (1U << 1U)),
+				link.fresh && (link.can_ready & kUpperFrictionMask) == kUpperFrictionMask,
 				control_config_.robot.remote.deadband);
 		}
 
@@ -543,6 +544,7 @@ void CyclicWorker::Run()
 					  !stopping, send_commands || (s == drive_board && remote_disabled_now), now_ns,rx);
 			if (s == pitch_board) {
 				const auto& link = channels[s].status();
+				// The head handshake stays on CAN1.
 				const bool enabled = !stopping && !options_.head_test_slot &&
 					link.fresh && (link.can_ready & (1U << 1U));
 				head_handshake.Update(robot_states[s], enabled, head_heartbeats, rx);

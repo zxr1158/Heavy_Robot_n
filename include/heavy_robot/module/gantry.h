@@ -64,7 +64,7 @@ struct GantryConfig {
 		/*右后 --- cubemars*/
 		{-1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 4.0F},
 		/*左后 --- cubemars*/
-		{+1, 1.0F, 187.0F , -10.0F, 240.0F, 40.0F, 4.0F},
+		{+1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 4.0F},
 	}}; // front L/R, rear L/R
 	// 四轴各有独立速度环，顺序与 axes 相同（前左、前右、右后、左后）。
 	// 速度误差按电机轴 rad/s 计算。
@@ -73,11 +73,11 @@ struct GantryConfig {
 	}};//PI增益
 	std::array<std::array<float, 2>, kGantryPhases> targets_mm
 	{{ // front, rear
-		{{207.0F, 207.0F}}, // RaiseAll
+		{{208.0F, 205.0F}}, // RaiseAll
 		{{0.0F, 0.0F}},    // RaiseFront，前组收回零位，后组保持
 		{{0.0F, 4.0F}},   // RaiseRear，后组收至 4 mm，前组保持
-		{{0.0F, 207.0F}},   // LowerRear，后组回到最低点
-		{{207.0F, 0.0F}},   // LowerFront，前组回到最低点
+		{{0.0F, 208.0F}},   // LowerRear，后组回到最低点
+		{{208.0F, 0.0F}},   // LowerFront，前组回到最低点
 		{{20.0F, 20.0F}},   // LowerAll，四轴回到最低点
 		{{0.0F, 0.0F}},   // Retreat，暂定回最低点，待现场确认
 	}};

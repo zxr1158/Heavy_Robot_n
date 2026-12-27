@@ -36,14 +36,18 @@ inline constexpr MotorRange kC620Range{};
 
 /*
  * Upper board (launcher):
- *   slot 0      DM4340 pitch,         CAN1 control 0x02 / feedback 0x12
- *   slot 1..2   C620 friction wheels, CAN1 IDs 1 and 2 (0x201, 0x202)
+ *   slot 0      DM4340 pitch,         CAN3 control 0x02 / feedback 0x12
+ *   slot 1..2   C620 friction wheels, CAN2 IDs 1 and 2 (0x201, 0x202)
+ *   CAN1 carries the head handshake (0x000 / 0x001).
  */
 inline constexpr std::array<MotorBinding, 3> kUpperBindings{{
 	{0U, MotorProtocol::DmMit, 3U, 0x02U, 0x12U, kDm4340Range},
-	{1U, MotorProtocol::C620, 1U, 1U, 0x201U, kC620Range},
-	{2U, MotorProtocol::C620, 1U, 2U, 0x202U, kC620Range},
+	{1U, MotorProtocol::C620, 2U, 1U, 0x201U, kC620Range},
+	{2U, MotorProtocol::C620, 2U, 2U, 0x202U, kC620Range},
 }};
+inline constexpr unsigned kUpperFrictionMask = (1U << kUpperBindings[1].channel) |
+					       (1U << kUpperBindings[2].channel);
+
 
 /*
  * Lower board (drive train), 16 motors:

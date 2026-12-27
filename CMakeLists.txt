@@ -115,6 +115,10 @@ if(BUILD_TESTING)
   target_link_libraries(imu_test PRIVATE heavy_robot_core)
   add_test(NAME imu_test COMMAND imu_test)
 
+  add_executable(friction_test tests/friction_test.cpp)
+  target_link_libraries(friction_test PRIVATE heavy_robot_core)
+  add_test(NAME friction_test COMMAND friction_test)
+
   add_executable(gantry_test tests/gantry_test.cpp)
   target_link_libraries(gantry_test PRIVATE heavy_robot_core)
   target_compile_options(gantry_test PRIVATE -Wall -Wextra -Wpedantic)

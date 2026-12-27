@@ -683,6 +683,23 @@ void CheckRobotControlOwnership()
 							const float rpm = control.Wheels().motor_rpm[i];
 							Check(reverse ? rpm * signs[i] > 0 : rpm == 0,
 								"reverse only for the first 500 ms after front deployment");
+						} else if (phase == GantryPhase::RaiseFront) {
+							const float sign = i < 2 ? 0.0F : (i == 2 ? 1.0F : -1.0F);
+							const auto elapsed = robot.time_ns - holding_since;
+							const float target = sign * 0.1F * config.chassis.gear_ratio *
+								RpmPerRadPerSecond() / config.chassis.geometry.wheel_radius_m;
+							Check(std::fabs(control.Wheels().motor_rpm[i] - (elapsed == 20000000ULL ? 0.0F : target)) < 0.01F,
+							      "only rear wheels target 0.1 m/s");
+							const float amps = output.command[control.WheelSlot(i)];
+							if (elapsed == 10000000ULL)
+								Check(std::fabs(amps) < 0.01F, "no push at target speed");
+							else if (elapsed == 20000000ULL)
+								Check(amps == 0.0F, "lost rear feedback stops both wheels");
+							else
+								Check(amps == sign * 5.0F, "rear drive limited to 5 A from rest");
+							auto& wheel = robot.joints[control.WheelSlot(i)];
+							wheel.vel_rad_s = elapsed == 0 ? target / RpmPerRadPerSecond() : 0.0F;
+							wheel.valid = !(elapsed == 10000000ULL && i == 3);
 						} else {
 							Check(output.command[control.WheelSlot(i)] == push_current[i],
 								"dwell wheel current");

@@ -13,6 +13,8 @@
 int main()
 {
 	using namespace hr;
+	const RobotControlConfig defaults{};
+	CHECK(std::fabs(defaults.chassis.yaw_zero_rad - defaults.gimbal.pickup_encoder_rad - std::acos(-1.0F)) < 1e-6F);
 	HeadSelector selector;
 	RobotState upper{};
 	upper.operational = upper.link_up = upper.remote.valid = upper.robot_enabled = true;
@@ -95,12 +97,12 @@ int main()
 		lo.remote.gimbal_yaw = hi.remote.left_y = 1;
 		for (int i = 0; i < 3400; ++i) {
 			yaw.pos_total_rad = drive.GimbalTargetRad();
-			yaw.pos_rad = std::remainder(yaw.pos_total_rad, 6.2831853F);
+			yaw.pos_rad = std::remainder(yaw.pos_total_rad, 2 * kDm4310Range.p_max);
 			pitch.pos_total_rad = arm.PitchTargetRad() + top.pitch.offset_rad;
 			tick();
 			CHECK(a.command[1] == 0 && b.command[1] == 0 && b.command[2] == 0);
 		}
-		CHECK(std::fabs(drive.GimbalTargetRad() + 1.120F) < 1e-4F);
+		CHECK(std::fabs(yaw.pos_rad + 1.120F) < 1e-4F);
 		CHECK(std::fabs(arm.PitchTargetRad() + top.pitch.offset_rad + 0.280F) < 1e-5F);
 		yaw.pos_total_rad += 0.05F;
 		pitch.pos_total_rad += 0.05F;

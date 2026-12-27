@@ -19,6 +19,7 @@
 
 #include "heavy_robot/algorithm/pid.h"
 #include "heavy_robot/model/robot_state.h"
+#include "heavy_robot/model/yaw_calibration.h"
 
 namespace hr {
 
@@ -62,7 +63,7 @@ struct GimbalConfig {
 	 * After the timeout the stick takes over again. 0 disables vision input.
 	 */
 	float vision_timeout_s = 1.0F;
-	float pickup_encoder_rad = -1.120F; // Slide mode, raw encoder angle
+	float pickup_encoder_rad = kPickupYawRad; // Slide mode, raw encoder angle
 };
 
 class Gimbal {

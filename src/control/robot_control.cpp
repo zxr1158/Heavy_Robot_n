@@ -26,6 +26,10 @@ void RobotControl::Configure(const RobotControlConfig& config,
 			     const MotorRole* roles, std::size_t role_count)
 {
 	config_ = config;
+	const float rear_limit = std::min(config_.stair_rear_limit_a, config_.wheel_current_limit_a);
+	for (auto& pid : stair_rear_pid_) {
+		pid.Configure(config_.wheel_speed, rear_limit, config_.wheel_integral_limit_a);
+	}
 	task_.Configure(config_.remote);
 	chassis_.Configure(config_.chassis);
 	gimbal_.Configure(config_.gimbal);
@@ -352,7 +356,7 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	} else {
 		holding_since_ns_.reset();
 	}
-	const bool push_rear_wheels = status.phase == GantryPhase::RaiseFront ||
+	const bool push_rear_wheels = (status.phase == GantryPhase::RaiseFront && status.state == GantryState::Moving) ||
 		(status.phase == GantryPhase::RaiseAll && status.state == GantryState::Holding);
 	if (push_rear_wheels) {
 		for (std::size_t i = ChassisWheelRearLeft; i < wheel_count_; ++i) {
@@ -363,12 +367,49 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	return !descent;
 }
 
+// 前腿收回后只驱动后轮。独立速度环保留跨周期积分，不受 ResetMotion 影响。
+void RobotControl::DriveStairRear(const RobotState& state, MotorOutput& out)
+{
+	const auto& chassis = config_.chassis;
+	bool ready = wheel_count_ == kChassisWheelCount && chassis.geometry.wheel_radius_m > 0.0F &&
+		chassis.gear_ratio > 0.0F && chassis.max_motor_rpm > 0.0F &&
+		config_.stair_rear_limit_a > 0.0F && config_.wheel_current_limit_a > 0.0F &&
+		config_.stair_forward_m_s > 0.0F;
+	for (std::size_t i = ChassisWheelRearLeft; ready && i < wheel_count_; ++i) {
+		const auto slot = wheel_slots_[i];
+		const auto& joint = state.joints[slot];
+		ready = slot < state.joint_count && joint.valid && std::isfinite(joint.vel_rad_s) &&
+			joint.feedback_time_ns <= state.time_ns &&
+			state.time_ns - joint.feedback_time_ns <= config_.gantry.feedback_ms * 1000000ULL;
+	}
+	if (!ready) {
+		for (auto& pid : stair_rear_pid_) pid.Reset();
+		return;
+	}
+	const float rpm = std::min(chassis.max_motor_rpm, config_.stair_forward_m_s *
+		chassis.gear_ratio * RpmPerRadPerSecond() / chassis.geometry.wheel_radius_m);
+	for (std::size_t i = ChassisWheelRearLeft; i < wheel_count_; ++i) {
+		const auto slot = wheel_slots_[i];
+		const float target = (i == ChassisWheelRearLeft ? rpm : -rpm) * chassis.wheel_sign[i];
+		wheels_.motor_rpm[i] = target;
+		const float measured = state.joints[slot].vel_rad_s * RpmPerRadPerSecond();
+		out.command[slot] = stair_rear_pid_[i - ChassisWheelRearLeft].Step(target, measured, state.dt_s);
+	}
+	wheels_.valid = true;
+}
+
 void RobotControl::Step(const RobotState& state, MotorOutput& out)
 {
 	trigger_active_ = false;
 	vision_mode_ = -1;
 	slide_.CaptureStartupZero(state);
 	const bool stairs_own_output = StepStairs(state, out);
+	const auto& stair = gantry_.Status();
+	const bool rear_drive = stairs_own_output && stair_active_ && state.dt_s > 0.0F &&
+		stair.phase == GantryPhase::RaiseFront && stair.state == GantryState::Holding;
+	if (!rear_drive) {
+		for (auto& pid : stair_rear_pid_) pid.Reset();
+	}
 	// Only the paired latch handshake may enable the two lock drives.
 	for (std::size_t i = 0; i < role_count_; ++i)
 		if (roles_[i] == MotorRole::Lock) out.inhibited.set(i);
@@ -377,6 +418,7 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		// Keep tracking remote arming while the gantry owns the motor commands.
 		task_.Update(state, targets_);
 		ResetMotion();
+		if (rear_drive) DriveStairRear(state, out);
 		return;
 	}
 	if (stairs_own_output || !state.control_on) {
