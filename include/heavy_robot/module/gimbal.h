@@ -1,15 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/*
- * Gimbal module, ported from the slave's APP/gimbal_module.c: a yaw stick
- * rate integrates a heading target, an angle loop turns the heading error
- * into a head-rate target, and a rate loop turns that into motor torque.
- *
- * The head currently has no IMU, so the IMU cascade cannot run. Encoder runs
- * the same cascade on the DM's own multi-turn encoder, which the PDO already
- * carries (pos_total_rad is the accumulated angle, not a wrapped one). Cascade
- * is the firmware's version on the head IMU; OpenLoop is a torque check only.
- */
+// Yaw LQR uses head IMU in normal operation and motor feedback for pickup.
 
 #ifndef HEAVY_ROBOT_MODULE_GIMBAL_H_
 #define HEAVY_ROBOT_MODULE_GIMBAL_H_
@@ -17,7 +8,7 @@
 #include <atomic>
 #include <cstdint>
 
-#include "heavy_robot/algorithm/pid.h"
+#include "heavy_robot/algorithm/lqr.h"
 #include "heavy_robot/model/robot_state.h"
 #include "heavy_robot/model/yaw_calibration.h"
 
@@ -31,31 +22,25 @@ enum class GimbalMode {
 	 * firmware's behaviour: nothing holds the head against a push.
 	 */
 	OpenLoop,
-	/*
-	 * The firmware cascade run on the motor's own encoder instead of the
-	 * head IMU. Same loops, same gains, same clamping.
-	 */
-	Encoder,
-	/* The firmware cascade on the head IMU. */
-	Cascade,
+	Encoder, // Multi-turn motor angle and motor speed
+	Lqr,     // IMU heading and gyro yaw rate
+	Cascade = Lqr, // Legacy name for the IMU feedback mode
 };
 
 struct GimbalConfig {
-	GimbalMode mode = GimbalMode::Cascade; /* 模式 */
+	GimbalMode mode = GimbalMode::Lqr; /* 模式 */
 	float max_rate_rad_s = 6.0F;      /* 遥感满程速度 */
 	float max_head_rate_rad_s = 8.0F; /* 角速度目标限制 */
 
 	float torque_sign = 1.0F;         /* 方向*/
-	float angle_kp = 12.0F;           /* 角度增益 */
-	PidGains rate_gains{2.0F, 1.0F, 0.0F}; /*速度环PID增益*/
-	
+	// J, b, Q_angle, Q_rate, R. Initial model only, not identified on hardware.
+	LqrConfig lqr{0.05F, 0.0F, 576.0F, 1.6F, 1.0F};
 	float max_torque_nm = 4.0F; /*最大扭矩 */
-	float rate_integral_nm = 1.5F;/*速度环积分限幅 */
 	/* 静摩擦前馈（基于 rate_target 的平滑 tanh 补偿，0 关闭）。 */
 	float friction_torque_nm = 0.20F;
 	float friction_rate_rad_s = 0.06F;
 	float max_lead_rad = 0.5F;        /* 满误差 */
-	/* 开环力矩最大增速 */
+	/* 总力矩变化率上限，N·m/s */
 	float max_torque_rate_nm_s = 30.0F;
 
 	/*
@@ -77,7 +62,7 @@ public:
 	/*
 	 * Relative yaw increment in radians, in the frame the active mode holds:
 	 * Encoder mode uses the yaw motor's multi-turn angle (JointState::
-	 * pos_total_rad), Cascade mode uses the IMU yaw (-pi..pi). Call it
+	 * pos_total_rad), Lqr mode uses the IMU yaw (-pi..pi). Call it
 	 * whenever a new vision sample arrives; the control loop applies it to
 	 * the measured angle at that moment (current + delta) instead of
 	 * accumulating previous targets. Stop refreshing to let the stick take
@@ -92,24 +77,23 @@ public:
 	float LastVisionTargetRad() const { return vision_last_target_rad_; }
 
 private:
-	float FrictionFeedforward(float rate_target) const;
 	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);
 
 	bool UpdateOpenLoop(const GimbalCommand& command, float dt_s,
 			    float& torque_nm);
 	bool UpdateEncoder(const GimbalCommand& command, const JointState& motor,
 			   float dt_s, float& torque_nm);
-	bool UpdateCascade(const GimbalCommand& command, const ImuState& imu,
+	bool UpdateImu(const GimbalCommand& command, const ImuState& imu,
 			   float dt_s, float& torque_nm);
 
 	GimbalConfig config_{};
-	Pid rate_pid_{};
+	AxisLqr lqr_{};
 	float target_rad_ = 0.0F;
 	float open_loop_torque_nm_ = 0.0F;
 	bool running_ = false;
 	bool holding_rear_ = false;
 	float rear_goal_rad_ = 0;
-	bool EncoderTorque(float error, float stick_rate, const JointState& motor,
+	bool YawTorque(float error, float stick_rate, float measured_rate,
 	                   float dt_s, float& torque_nm);
 
 	/* Vision input, written by another thread, read by the control loop. */

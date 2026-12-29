@@ -52,10 +52,11 @@ hr::ControlConfig MakeControlConfig(const hr::Options& options)
 		/* C620 friction wheels take a current word as well. */
 		config.launcher.friction.current_limit_a = options.limits.current_a;
 	}
-	if (options.torque_limit_set && options.limits.torque_nm > 0.0F) {
-		config.robot.gimbal.max_torque_nm = options.limits.torque_nm;
-		/* The launcher pitch is an MIT torque slot as well. */
-		config.launcher.pitch.max_torque_nm = options.limits.torque_nm;
+	if (options.torque_limit_set) {
+		auto& yaw = config.robot.gimbal;
+		auto& pitch = config.launcher.pitch;
+		yaw.max_torque_nm = std::min(yaw.max_torque_nm, options.limits.torque_nm);
+		pitch.max_torque_nm = std::min(pitch.max_torque_nm, options.limits.torque_nm);
 	}
 	return config;
 }

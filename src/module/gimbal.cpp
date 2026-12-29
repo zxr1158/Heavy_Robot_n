@@ -28,19 +28,17 @@ void Gimbal::Configure(const GimbalConfig& config)
 		FiniteOr(std::fabs(config_.friction_torque_nm), 0.0F);
 	config_.friction_rate_rad_s =
 		FiniteOr(std::fabs(config_.friction_rate_rad_s), 0.0F);
-	rate_pid_.Configure(config_.rate_gains, config_.max_torque_nm,config_.rate_integral_nm);
-	Stop();
-}
-
-float Gimbal::FrictionFeedforward(float rate_target) const
-{
-	if (!(config_.friction_torque_nm > 0.0F) ||
-	    !(config_.friction_rate_rad_s > 0.0F) ||
-	    !std::isfinite(rate_target) || rate_target == 0.0F) {
-		return 0.0F;
+	if (!std::isfinite(config_.max_torque_nm) || config_.max_torque_nm <= 0 ||
+	    std::fabs(config_.torque_sign) != 1.0F || !std::isfinite(config_.max_lead_rad) ||
+	    config_.max_lead_rad < 0 || !std::isfinite(config_.max_rate_rad_s) ||
+	    config_.max_rate_rad_s < 0 || !(config_.max_torque_rate_nm_s > 0) ||
+	    !std::isfinite(config_.max_torque_rate_nm_s)) {
+		config_.mode = GimbalMode::Off;
 	}
-	return config_.friction_torque_nm *
-	       std::tanh(rate_target / config_.friction_rate_rad_s);
+	config_.max_torque_nm = std::min(config_.max_torque_nm, kDm4310Range.t_max);
+	lqr_.Configure(config_.lqr, config_.max_head_rate_rad_s,
+	               config_.max_torque_nm, config_.max_torque_rate_nm_s);
+	Stop();
 }
 
 void Gimbal::Stop()
@@ -48,7 +46,7 @@ void Gimbal::Stop()
 	holding_rear_ = false;
 	running_ = false;
 	open_loop_torque_nm_ = 0.0F;
-	rate_pid_.Reset();
+	lqr_.Reset();
 	/* Drop samples queued while stopped; only new samples may act. */
 	vision_seq_seen_ = vision_seq_.load(std::memory_order_acquire);
 	vision_target_rad_.store(0.0F, std::memory_order_relaxed);
@@ -92,11 +90,12 @@ bool Gimbal::VisionActive(float dt_s, bool& new_sample, float& target_rad)
 	       vision_age_s_ <= config_.vision_timeout_s;
 }
 
-bool Gimbal::Update(const GimbalCommand& command, const JointState& motor,const ImuState& imu, float dt_s, float& torque_nm)
+bool Gimbal::Update(const GimbalCommand& command, const JointState& motor,
+                    const ImuState& imu, float dt_s, float& torque_nm)
 {
 	torque_nm = 0.0F;
 	if (holding_rear_) Stop();
-	if (config_.mode == GimbalMode::Off || !(dt_s > 0.0F) ||!std::isfinite(command.yaw)) 
+	if (config_.mode == GimbalMode::Off || !(dt_s > 0 && dt_s <= 0.01F) || !std::isfinite(command.yaw))
 	{
 		Stop();
 		return false;
@@ -107,11 +106,11 @@ bool Gimbal::Update(const GimbalCommand& command, const JointState& motor,const 
 	if (config_.mode == GimbalMode::Encoder) {
 		return UpdateEncoder(command, motor, dt_s, torque_nm);
 	}
-	if (!imu.valid) {
+	if (!motor.valid || !imu.valid || !std::isfinite(imu.yaw_rad) || !std::isfinite(imu.yaw_rate_rad_s)) {
 		Stop();
 		return false;
 	}
-	return UpdateCascade(command, imu, dt_s, torque_nm);
+	return UpdateImu(command, imu, dt_s, torque_nm);
 }
 
 bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor, float dt_s, float& torque_nm)
@@ -138,7 +137,7 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 	if (!running_) {
 		/* Hold wherever the head points now, so arming does not swing it. */
 		target_rad_ = position;
-		rate_pid_.Reset();
+		lqr_.Reset();
 		running_ = true;
 	}
 
@@ -163,7 +162,7 @@ bool Gimbal::UpdateEncoder(const GimbalCommand& command,const JointState& motor,
 	} else {
 		target_rad_ = position + error;
 	}
-	return EncoderTorque(error, stick_rate, motor, dt_s, torque_nm);
+	return YawTorque(error, stick_rate, motor.vel_rad_s, dt_s, torque_nm);
 }
 
 bool Gimbal::HoldPickup(const JointState& motor, float dt_s, float& torque_nm)
@@ -188,29 +187,18 @@ bool Gimbal::HoldPickup(const JointState& motor, float dt_s, float& torque_nm)
 	const float lead = std::min(0.10F, std::fabs(config_.max_lead_rad));
 	const float error = std::clamp(target_rad_ - motor.pos_total_rad, -lead, lead);
 	target_rad_ = motor.pos_total_rad + error;
-	return EncoderTorque(error, 0, motor, dt_s, torque_nm);
+	return YawTorque(error, 0, motor.vel_rad_s, dt_s, torque_nm);
 }
 
-bool Gimbal::EncoderTorque(float error, float stick_rate, const JointState& motor,
-                           float dt_s, float& torque_nm)
+bool Gimbal::YawTorque(float error, float stick_rate, float measured_rate,
+                       float dt_s, float& torque_nm)
 {
-	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
-		-config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
-	float raw_torque =
-		rate_pid_.Step(rate_target, motor.vel_rad_s, dt_s) +
-		FrictionFeedforward(rate_target);
-	if (config_.max_torque_nm > 0.0F) {
-		raw_torque = std::clamp(raw_torque, -config_.max_torque_nm,
-					config_.max_torque_nm);
-	}
-	const float torque = config_.torque_sign * raw_torque;
-
-	if (!std::isfinite(torque)) 
-	{
+	if (!lqr_.Step(error, stick_rate, measured_rate, config_.friction_torque_nm,
+	               config_.friction_rate_rad_s, 0.0F, dt_s, torque_nm)) {
 		Stop();
 		return false;
 	}
-	torque_nm = torque;
+	torque_nm *= config_.torque_sign;
 	return true;
 }
 
@@ -235,21 +223,11 @@ bool Gimbal::UpdateOpenLoop(const GimbalCommand& command, float dt_s, float& tor
 	return true;
 }
 
-bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
+bool Gimbal::UpdateImu(const GimbalCommand& command, const ImuState& imu,
 			   float dt_s, float& torque_nm)
 {
 	const float yaw = imu.yaw_rad;
-	/*
-	 * The rate loop takes the gyro rate. Differentiating the ESKF yaw per
-	 * control cycle sees repeated samples as zero rate and fresh samples as
-	 * a jump (the IMU updates near 1 kHz, the loop at 1.25 kHz, and the
-	 * gateway timestamp is quantised to 1 ms), which shows up as torque
-	 * ripple at the sample rate.
-	 */
-	const float measured_rate = std::isfinite(imu.yaw_rate_rad_s)
-		? imu.yaw_rate_rad_s
-		: 0.0F;
-
+	// Use gyro feedback directly, without differentiating repeated IMU samples.
 	bool new_sample = false;
 	float vision_target = 0.0F;
 	const bool vision = VisionActive(dt_s, new_sample, vision_target);
@@ -265,7 +243,7 @@ bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
 	if (!running_) {
 		/* Hold wherever the head points now, so arming does not swing it. */
 		target_rad_ = yaw;
-		rate_pid_.Reset();
+		lqr_.Reset();
 		running_ = true;
 	}
 
@@ -290,26 +268,7 @@ bool Gimbal::UpdateCascade(const GimbalCommand& command, const ImuState& imu,
 		target_rad_ = WrapRad(yaw + error);
 	}
 
-	/* Feed the stick rate forward so turning does not wait for an error. */
-	const float rate_target =std::clamp(config_.angle_kp * error + stick_rate,
-    -config_.max_head_rate_rad_s,config_.max_head_rate_rad_s);
-
-	float raw_torque =
-		rate_pid_.Step(rate_target, measured_rate, dt_s) +
-		FrictionFeedforward(rate_target);
-	if (config_.max_torque_nm > 0.0F) {
-		raw_torque = std::clamp(raw_torque, -config_.max_torque_nm,
-					config_.max_torque_nm);
-	}
-	const float torque = config_.torque_sign * raw_torque;
-
-	if (!std::isfinite(torque)) 
-	{
-		Stop();
-		return false;
-	}
-	torque_nm = torque;
-	return true;
+	return YawTorque(error, stick_rate, imu.yaw_rate_rad_s, dt_s, torque_nm);
 }
 
 } // namespace hr

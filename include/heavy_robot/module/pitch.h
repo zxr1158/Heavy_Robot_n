@@ -6,7 +6,7 @@
 #include <atomic>
 #include <cstdint>
 
-#include "heavy_robot/algorithm/pid.h"
+#include "heavy_robot/algorithm/lqr.h"
 #include "heavy_robot/model/robot_state.h"
 
 namespace hr {
@@ -28,13 +28,11 @@ struct PitchConfig {
   float min_rad = -0.40F;   /* 实测 -0.48，留 0.03 rad 余量 */
   float max_rad = 0.26F;    /* 实测 +0.29，留 0.03 rad 余量 */
 
-	/* Position -> rate -> torque cascade. */
-	float angle_kp = 15.0F;     /* rate target per rad of angle error */
+	// J, b, Q_angle, Q_rate, R. Gravity is compensated separately.
+	LqrConfig lqr{0.03F, 0.0F, 22500.0F, 91.0F, 1.0F};
 	float max_rate_rad_s = 6.0F;
-	PidGains rate_gains{10.0F, 2.5F, 0.0F};
-	/* 力矩上限 */
 	float max_torque_nm = 10.0F;
-	float rate_integral_nm = 5.0F;
+	float max_torque_rate_nm_s = 100.0F; // Includes gravity and friction
 	/* 静摩擦前馈（基于 rate_target 的平滑 tanh 补偿，0 关闭）。 */
 	float friction_torque_nm = 0.22F;
 	float friction_rate_rad_s = 0.10F;
@@ -85,12 +83,11 @@ private:
 	bool holding_pickup_ = false;
 	bool PositionTorque(float mech_rad, float stick_rate, const JointState& motor,
 	                    float dt_s, float& torque_nm);
-	float FrictionFeedforward(float rate_target) const;
 	float ClampAngle(float mech_rad) const;
 	bool VisionActive(float dt_s, bool& new_sample, float& target_rad);
 
 	PitchConfig config_{};
-	Pid rate_pid_{};
+	AxisLqr lqr_{};
 	float target_rad_ = 0.0F;
 	bool armed_ = false;
 

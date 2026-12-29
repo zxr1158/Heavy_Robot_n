@@ -133,7 +133,20 @@ cmake --build build-simple -j
 | `web_port`、`web_period_ms` | 遥测端口和推送周期（毫秒） | 8080、10 |
 | `limits.torque_nm`、`limits.current_a` | 力矩和电流上限 | 20 N·m、20 A |
 
-`web_port` 设为 0 可关闭遥测。降低 `motor_count` 会使超出范围的电机失去反馈。限幅沿用原有规则，底盘和摩擦轮仅在 `current_limit_set` 为真且电流值为正时覆盖模块默认值，云台和俯仰对应 `torque_limit_set`。
+`web_port` 设为 0 可关闭遥测。降低 `motor_count` 会使超出范围的电机失去反馈。底盘和摩擦轮仅在 `current_limit_set` 为真且电流值为正时覆盖模块默认值。开启 `torque_limit_set` 后，`limits.torque_nm` 只能收紧云台各轴的上限，设为 0 时两轴不输出力矩。
+
+### 云台 LQR
+
+[AxisLqr](src/algorithm/lqr.cpp) 分别控制 [Yaw](include/heavy_robot/module/gimbal.h) 和 [Pitch](include/heavy_robot/module/pitch.h)。Yaw 默认使用 IMU 航向角和陀螺仪角速度，编码器模式及装头保持使用电机反馈。旧枚举 `Cascade` 是 `Lqr` 的兼容别名。Pitch 使用去偏置的编码器角度及电机角速度，目标角限制在 −0.40 至 +0.26 rad。
+
+| 轴 | J (kg·m²) | b (N·m·s/rad) | Q 对角项 | R | 反馈增益 K | 参考速度上限 | 力矩上限 | 力矩变化率上限 |
+|---|---:|---:|---|---:|---|---:|---:|---:|
+| Yaw | 0.05 | 0 | 576, 1.6 | 1 | 24, 2 | 8 rad/s | 4 N·m | 30 N·m/s |
+| Pitch | 0.03 | 0 | 22500, 91 | 1 | 150, 10 | 6 rad/s | 10 N·m | 100 N·m/s |
+
+模型为 `J·θ″ + b·θ′ = τ`。配置时计算连续时间 Riccati 方程的解析解。未触及速度限制时，反馈力矩为 `Kθ·(目标角 − 实际角) + Kω·(目标角速度 − 实际角速度)`。限制等效参考速度后叠加摩擦补偿和 Pitch 重力补偿，再对总力矩限幅、限变化率。停机、反馈无效或控制周期不在 (0, 10 ms] 内时直接清零，不等待斜坡。
+
+**参数为初值，未经实车辨识。** J 和 b 是假设值，Q/R 按原串级控制的比例增益选取。没有速度积分项，静态偏差取决于补偿精度。变化率限制也会延迟制动和反向，Pitch 使能时重力补偿从零爬升。
 
 ### DR16 侧拨轮控制底盘旋转
 

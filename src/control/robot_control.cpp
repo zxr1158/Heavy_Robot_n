@@ -475,7 +475,7 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		 * mode the gimbal holds the joint angle itself, so rotating the chassis
 		 * would never reduce the error. Stay off until every feedback is fresh.
 		 */
-		const bool follow_ok = config_.gimbal.mode == GimbalMode::Cascade &&
+		const bool follow_ok = config_.gimbal.mode == GimbalMode::Lqr &&
 			yaw_motor.valid && state.imu.valid &&
 			std::isfinite(yaw_motor.pos_rad);
 		/* The head's absolute yaw rate: the gimbal rate loop's own target. */

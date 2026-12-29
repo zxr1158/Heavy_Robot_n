@@ -99,8 +99,9 @@ void LauncherControl::Step(const RobotState& state, MotorOutput& out)
 	/*--- 俯仰电机 (pitch)---*/
 	bool pitch_running = false;
 
-	if (pitch_slot_ != kNoSlot)
-    {
+	if (state.remote.stop) {
+		pitch_.Stop();
+	} else if (pitch_slot_ != kNoSlot) {
 		const JointState& motor = pitch_slot_ < state.joint_count? state.joints[pitch_slot_] : kNoMotor;
 		pitch_running = pitch_.Update(state.remote.left_y, motor, state.dt_s,out.command[pitch_slot_]);
 	}

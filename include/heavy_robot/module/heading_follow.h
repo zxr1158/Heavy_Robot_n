@@ -13,7 +13,7 @@
  * convergence: no derivative term is needed, and adding one would feed the
  * chassis' own yaw rate back positively.
  *
- * REQUIRES the gimbal to hold the head's absolute heading (GimbalMode::Cascade,
+ * REQUIRES the gimbal to hold the head's absolute heading (GimbalMode::Lqr,
  * IMU). In Encoder mode the gimbal holds J itself: rotating the chassis does not
  * change J, the error never shrinks, and the chassis would spin forever.
  */
