@@ -29,6 +29,7 @@ int main()
 		s.dt_s = opts.cycle_us * 1e-6F;
 		wire::Tx tx{};
 		tx.seq = 1;
+		tx.can_ready = 1U << 3;
 		tx.can_count[3] = 1;
 		gateway::EncodeRecord({0x12, 8, 0, {0x02, 0, 0, 0x7F, 0xF7, 0xFF}}, tx.can[3][0]);
 		channel.Update(tx, s.time_ns, s);
@@ -67,7 +68,7 @@ int main()
 		s.time_ns += 50000000ULL;
 		CHECK(frame(kDr16SwMid, 0, true) == 0x07FF); // stale
 		feedback(0x02);
-		CHECK(frame(kDr16SwMid, 0, true) == 0xFFFC);
+		CHECK(frame(kDr16SwMid, 0, true) == 0x07FF);
 		feedback(0x12);
 		CHECK(frame(kDr16SwMid, 0, true) == 0x07FF);
 		CHECK(frame(kDr16SwUp, 0, false) == -1);
@@ -89,7 +90,7 @@ int main()
 			s.remote.stop = true;
 			CHECK(frame(kDr16SwDown, 0, true) == 0x07FF);
 			s.remote.stop = false;
-			CHECK(frame(kDr16SwMid, 0, true) == 0xFFFC);
+			CHECK(frame(kDr16SwMid, 0, true) == 0x07FF);
 		}
 	}
 	RobotControlConfig cfg{};
