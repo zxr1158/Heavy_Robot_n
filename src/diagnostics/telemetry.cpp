@@ -556,6 +556,16 @@ std::string TelemetryServer::BuildJson(
 			state.link.max_jitter_us);
 		out += ",\"blocks\":[";
 		AppendBlocks(out, instance, state);
+		if (instance.kind == BoardKind::Launcher) {
+			const auto& h = state.head_handshake;
+			AppendFmt(out, ",{\"kind\":\"head_handshake\",\"confirmed\":%u,\"active\":%u,"
+				  "\"can_active\":%u,\"uart_requests\":%u,\"can_replies\":%u,\"heartbeat_online\":%u,"
+				  "\"heartbeat_hz\":%.2f,\"heartbeat_age_ms\":%.2f,\"heartbeat_count\":%llu}",
+				  h.confirmed ? 1U : 0U, h.active ? 1U : 0U, h.can_active ? 1U : 0U,
+				  h.uart_requests, h.can_replies,
+				  h.heartbeat_online ? 1U : 0U, h.heartbeat_hz, h.heartbeat_age_ms,
+				  static_cast<unsigned long long>(h.heartbeat_count));
+		}
 		if (instance.kind == BoardKind::Robot) {
 			AppendGantry(out, snapshot.gantry);
 			const auto mode = state.state.head_control;

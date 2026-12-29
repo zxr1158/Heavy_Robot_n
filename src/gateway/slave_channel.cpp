@@ -48,7 +48,7 @@ void SlaveChannel::Frame(const MotorOutput& output, bool operational,
 	CanBatch batch;
 
 	bus_.Encode(output, operational, allow_enable, send_commands, now_ns,
-		    batch);
+		    batch, status().fresh ? status().can_ready : 0U);
 	link_.Fill(rx, batch, send_commands);
 }
 

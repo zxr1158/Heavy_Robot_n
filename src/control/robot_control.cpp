@@ -26,6 +26,10 @@ void RobotControl::Configure(const RobotControlConfig& config,
 			     const MotorRole* roles, std::size_t role_count)
 {
 	config_ = config;
+	const float rear_limit = std::min(config_.stair_rear_limit_a, config_.wheel_current_limit_a);
+	for (auto& pid : stair_rear_pid_) {
+		pid.Configure(config_.wheel_speed, rear_limit, config_.wheel_integral_limit_a);
+	}
 	task_.Configure(config_.remote);
 	chassis_.Configure(config_.chassis);
 	gimbal_.Configure(config_.gimbal);
@@ -255,7 +259,7 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	const auto& status = gantry_.Status();
 	GantryRequest request = GantryRequest::None;
 	if (enabled && status.zeroed && status.fault == GantryFault::None) {
-		if (!stair_active_ && edge) 
+		if (!stair_active_ && edge && status.state != GantryState::Moving)
 		{
 			if (next_stair_up_) {request = GantryRequest::RaiseAll;} 
 			else if (status.state == GantryState::Holding && task_.armed()) 
@@ -317,14 +321,16 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	}
 	if (!stair_active_) {
 		/*
-		 * Only a moving or stopping gantry owns the whole board. Once it is
+		 * Latch adjustments must keep both lock drives running. Once the lift is
 		 * holding, even with a latched fault, the lift keeps its own slot
 		 * commands while the chassis and gimbal follow the remote again.
 		 * Keeping the board here for OwnsAxes() && fault would disarm the
 		 * remote task on every cycle and leave the chassis dead until the
 		 * process is restarted.
 		 */
-		return status.state == GantryState::Moving || status.state == GantryState::Stopping;
+		return status.state == GantryState::Stopping ||
+			(status.state == GantryState::Moving && status.phase != GantryPhase::LatchRaise &&
+			 status.phase != GantryPhase::LatchReturn);
 	}
 	if (search_.stage != Search::Off) return false;
 	const bool descent = !next_stair_up_;
@@ -349,7 +355,7 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	} else {
 		holding_since_ns_.reset();
 	}
-	const bool push_rear_wheels = status.phase == GantryPhase::RaiseFront ||
+	const bool push_rear_wheels = (status.phase == GantryPhase::RaiseFront && status.state == GantryState::Moving) ||
 		(status.phase == GantryPhase::RaiseAll && status.state == GantryState::Holding);
 	if (push_rear_wheels) {
 		for (std::size_t i = ChassisWheelRearLeft; i < wheel_count_; ++i) {
@@ -360,22 +366,58 @@ bool RobotControl::StepStairs(const RobotState& state, MotorOutput& out)
 	return !descent;
 }
 
+// 前腿收回后只驱动后轮。独立速度环保留跨周期积分，不受 ResetMotion 影响。
+void RobotControl::DriveStairRear(const RobotState& state, MotorOutput& out)
+{
+	const auto& chassis = config_.chassis;
+	bool ready = wheel_count_ == kChassisWheelCount && chassis.geometry.wheel_radius_m > 0.0F &&
+		chassis.gear_ratio > 0.0F && chassis.max_motor_rpm > 0.0F &&
+		config_.stair_rear_limit_a > 0.0F && config_.wheel_current_limit_a > 0.0F &&
+		config_.stair_forward_m_s > 0.0F;
+	for (std::size_t i = ChassisWheelRearLeft; ready && i < wheel_count_; ++i) {
+		const auto slot = wheel_slots_[i];
+		const auto& joint = state.joints[slot];
+		ready = slot < state.joint_count && joint.valid && std::isfinite(joint.vel_rad_s) &&
+			joint.feedback_time_ns <= state.time_ns &&
+			state.time_ns - joint.feedback_time_ns <= config_.gantry.feedback_ms * 1000000ULL;
+	}
+	if (!ready) {
+		for (auto& pid : stair_rear_pid_) pid.Reset();
+		return;
+	}
+	const float rpm = std::min(chassis.max_motor_rpm, config_.stair_forward_m_s *
+		chassis.gear_ratio * RpmPerRadPerSecond() / chassis.geometry.wheel_radius_m);
+	for (std::size_t i = ChassisWheelRearLeft; i < wheel_count_; ++i) {
+		const auto slot = wheel_slots_[i];
+		const float target = (i == ChassisWheelRearLeft ? rpm : -rpm) * chassis.wheel_sign[i];
+		wheels_.motor_rpm[i] = target;
+		const float measured = state.joints[slot].vel_rad_s * RpmPerRadPerSecond();
+		out.command[slot] = stair_rear_pid_[i - ChassisWheelRearLeft].Step(target, measured, state.dt_s);
+	}
+	wheels_.valid = true;
+}
+
 void RobotControl::Step(const RobotState& state, MotorOutput& out)
 {
 	trigger_active_ = false;
 	vision_mode_ = -1;
 	slide_.CaptureStartupZero(state);
 	const bool stairs_own_output = StepStairs(state, out);
-	// Suppress generic DM auto-enable outside the single latch's neutral handshake.
-	if (config_.latch.single_m3) {
-		for (std::size_t i = 0; i < role_count_; ++i)
-			if (roles_[i] == MotorRole::Lock) out.inhibited.set(i);
+	const auto& stair = gantry_.Status();
+	const bool rear_drive = stairs_own_output && stair_active_ && state.dt_s > 0.0F &&
+		stair.phase == GantryPhase::RaiseFront && stair.state == GantryState::Holding;
+	if (!rear_drive) {
+		for (auto& pid : stair_rear_pid_) pid.Reset();
 	}
+	// Only the paired latch handshake may enable the two lock drives.
+	for (std::size_t i = 0; i < role_count_; ++i)
+		if (roles_[i] == MotorRole::Lock) out.inhibited.set(i);
 	if (stairs_own_output && state.control_on && state.dt_s > 0.0F &&
 	    !state.remote.stop && gantry_.Status().fault == GantryFault::None) {
 		// Keep tracking remote arming while the gantry owns the motor commands.
 		task_.Update(state, targets_);
 		ResetMotion();
+		if (rear_drive) DriveStairRear(state, out);
 		return;
 	}
 	if (stairs_own_output || !state.control_on) {
@@ -398,7 +440,7 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 		Reset();
 		return;
 	}
-	/* Vision mode overrides the feed wheel while it is fresh. */
+	/* Keep the received mode visible even when the remote inhibits feeding. */
 	const std::int8_t vision_mode = VisionMode(state.dt_s);
 	vision_mode_ = vision_mode;
     /*--拿到YAW角度的偏置--*/
@@ -469,7 +511,11 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
 	}
 	/*YAW电机的STEP*/
 	if (state.head_control == HeadControl::Slide && !descending && !stair_active_) {
+		const auto previous = latch_.Status().state;
 		latch_.Update(state, out);
+		const auto action = latch_.Status().state;
+		if (action != previous && (action == LatchState::Closing || action == LatchState::Opening))
+			gantry_.SetLatchRaised(action == LatchState::Closing, state.time_ns);
 		slide_.Update(state, targets_.gimbal.slide_pitch, targets_.gimbal.yaw, out);
 	} else {
 		slide_.Reset();
@@ -500,7 +546,8 @@ void RobotControl::Step(const RobotState& state, MotorOutput& out)
     {
 		const JointState& feed =state.joint_count > trigger_slot_? state.joints[trigger_slot_]: kNoMotor;
 		float trigger_torque = 0.0F;
-		const bool driven = vision_mode >= 0
+		// A released switch must send Stop through the state machine, including mid-feed.
+		const bool driven = targets_.trigger && vision_mode >= 0
 			? trigger_.UpdateVision(static_cast<std::uint8_t>(vision_mode),
 						feed, state.dt_s, state.time_ns, trigger_torque)
 			: trigger_.Update(targets_.trigger, feed, state.dt_s,

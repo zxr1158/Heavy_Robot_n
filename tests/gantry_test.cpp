@@ -13,6 +13,7 @@
 #include "heavy_robot/module/friction.h"
 #include "heavy_robot/module/gantry.h"
 #include "heavy_robot/module/pitch.h"
+#include "heavy_robot/sensors/dr16.h"
 
 namespace {
 
@@ -660,6 +661,23 @@ void CheckRobotControlOwnership()
 							const float rpm = control.Wheels().motor_rpm[i];
 							Check(reverse ? rpm * signs[i] > 0 : rpm == 0,
 								"reverse only for the first 500 ms after front deployment");
+						} else if (phase == GantryPhase::RaiseFront) {
+							const float sign = i < 2 ? 0.0F : (i == 2 ? 1.0F : -1.0F);
+							const auto elapsed = robot.time_ns - holding_since;
+							const float target = sign * 0.1F * config.chassis.gear_ratio *
+								RpmPerRadPerSecond() / config.chassis.geometry.wheel_radius_m;
+							Check(std::fabs(control.Wheels().motor_rpm[i] - (elapsed == 20000000ULL ? 0.0F : target)) < 0.01F,
+							      "only rear wheels target 0.1 m/s");
+							const float amps = output.command[control.WheelSlot(i)];
+							if (elapsed == 10000000ULL)
+								Check(std::fabs(amps) < 0.01F, "no push at target speed");
+							else if (elapsed == 20000000ULL)
+								Check(amps == 0.0F, "lost rear feedback stops both wheels");
+							else
+								Check(amps == sign * 5.0F, "rear drive limited to 5 A from rest");
+							auto& wheel = robot.joints[control.WheelSlot(i)];
+							wheel.vel_rad_s = elapsed == 0 ? target / RpmPerRadPerSecond() : 0.0F;
+							wheel.valid = !(elapsed == 10000000ULL && i == 3);
 						} else {
 							Check(output.command[control.WheelSlot(i)] == push_current[i],
 								"dwell wheel current");
@@ -1022,7 +1040,7 @@ void CheckVisionFeedMode()
 	};
 	/* Arm the remote with one zero cycle. */
 	step();
-	robot.remote.left_switch = 1U;
+	robot.remote.left_switch = sensors::kDr16SwUp;
 	step();
 	Check(output.command[1] != 0.0F && control.TriggerActive(),
 	      "remote switch must run the feed wheel");
@@ -1030,8 +1048,18 @@ void CheckVisionFeedMode()
 	const float expected_period =
 		kDt + config.trigger.hold_duration_s +
 		config.trigger.feed_interval_s + config.trigger.fill_detect_s;
+	for (auto sw : {sensors::kDr16SwMid, sensors::kDr16SwDown}) {
+		robot.remote.left_switch = sw;
+		for (auto mode : {1U, 2U}) {
+			control.SetVisionMode(mode);
+			step();
+			Check(output.command[1] == 0 && !control.TriggerActive() &&
+			      control.VisionModeValue() == static_cast<std::int8_t>(mode),
+			      "remote switch must inhibit vision preparation and feed");
+		}
+	}
+	robot.remote.left_switch = sensors::kDr16SwUp;
 	control.SetVisionMode(1U);
-	robot.remote.left_switch = 0U;
 	step();
 	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
 	      control.TriggerActive(),
@@ -1072,6 +1100,16 @@ void CheckVisionFeedMode()
 	      std::fabs(static_cast<float>(period_steps) * kDt - expected_period) <= 0.05F,
 	      "vision mode 2 must keep firing at the configured period");
 
+	robot.remote.left_switch = sensors::kDr16SwMid;
+	step();
+	Check(output.command[1] == 0 && !control.TriggerActive(),
+	      "releasing the switch during vision feed must cut torque immediately");
+	robot.remote.left_switch = sensors::kDr16SwUp;
+	control.SetVisionMode(2U);
+	step();
+	Check(output.command[1] == config.trigger.fill_torque_nm && control.TriggerActive(),
+	      "reopening the switch must restart fill detection");
+
 	/* 0→2 同样走启动分支：先填满检测，填满后立即开火。 */
 	control.SetVisionMode(0U);
 	step();
@@ -1097,7 +1135,7 @@ void CheckVisionFeedMode()
 	      "vision mode 2 must fire immediately after fill detection");
 
 	/* Fresh mode 0 cuts torque even while the remote switch is pressed. */
-	robot.remote.left_switch = 1U;
+	robot.remote.left_switch = sensors::kDr16SwUp;
 	control.SetVisionMode(0U);
 	step();
 	Check(output.command[1] == 0.0F && !control.TriggerActive(),
@@ -1112,6 +1150,10 @@ void CheckVisionFeedMode()
 	Check(std::fabs(output.command[1] - config.trigger.fill_torque_nm) < 1e-5F &&
 	      control.TriggerActive(),
 	      "remote switch must take over after vision mode expires");
+	robot.remote.left_switch = sensors::kDr16SwMid;
+	step();
+	Check(output.command[1] == 0 && !control.TriggerActive(),
+	      "remote release must also stop manual feed after vision timeout");
 }
 
 void CheckFeedDeadline()

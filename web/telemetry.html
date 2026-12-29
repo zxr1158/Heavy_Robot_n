@@ -438,6 +438,10 @@ function buildAux(card, index, blocks, control) {
   const hasRemote = !!(blocks.gimbal || blocks.chassis || blocks.remote_stick || blocks.remote_switch);
   const hasImu = !!blocks.imu;
   let html = "";
+  if (blocks.head_handshake) {
+    html += '<div class="panel"><div class="sect-head"><h3>装头握手</h3></div>' +
+      '<div class="aux-grid" data-f="head-handshake"></div></div>';
+  }
   if (blocks.latch) {
     html += '<div class="panel"><div class="sect-head"><h3>Head 锁扣</h3></div>' +
       '<div class="aux-grid" data-f="latch"></div></div>';
@@ -641,9 +645,20 @@ function renderSlave(index, slave, cycleUs) {
   renderMotors(card, blocks.motors);
 
   if (!card.auxBuilt) buildAux(card, index, blocks, ctl);
+  if (blocks.head_handshake) {
+    const h = blocks.head_handshake;
+    card.auxEl.querySelector('[data-f="head-handshake"]').innerHTML =
+      statHtml("CAN1 ID 0x000 心跳", h.heartbeat_online ? "在线" : h.heartbeat_count ? "超时" : "未收到") +
+      statHtml("心跳频率", h.heartbeat_online && !h.heartbeat_hz ? "测量中" : fmt(h.heartbeat_hz, 1) + " Hz") +
+      statHtml("距上次心跳", h.heartbeat_count ? fmt(h.heartbeat_age_ms, 1) + " ms" : "—") +
+      statHtml("有效心跳累计", h.heartbeat_count) +
+      statHtml("装头确认", h.confirmed ? "已锁存" : "等待") +
+      statHtml("保活阶段", !h.active ? "停止" : h.can_active ? "UART2 + CAN1" : "仅 UART2") +
+      statHtml("UART2 PDO 写入累计", h.uart_requests) + statHtml("CAN1 应答累计", h.can_replies);
+  }
   if (blocks.latch) {
     const l = blocks.latch;
-    const faults = {feedback: "反馈或使能异常", travel: "角度越界", contact: "锁扣未到位", timeout: "动作超时", none: "无"};
+    const faults = {feedback: "反馈或使能异常", timeout: "动作超时", none: "无"};
     card.auxEl.querySelector('[data-f="latch"]').innerHTML =
       statHtml("Head 模式", l.mode) + statHtml("锁扣状态", l.state) +
       statHtml("锁扣故障", faults[l.fault] || l.fault);

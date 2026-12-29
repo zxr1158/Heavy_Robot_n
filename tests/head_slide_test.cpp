@@ -2,6 +2,7 @@
 
 #include "heavy_robot/control/control_config.h"
 #include "heavy_robot/ethercat/topology.h"
+#include "heavy_robot/gateway/slave_channel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,8 @@
 int main()
 {
 	using namespace hr;
+	const RobotControlConfig defaults{};
+	CHECK(std::fabs(defaults.chassis.yaw_zero_rad - defaults.gimbal.pickup_encoder_rad - std::acos(-1.0F)) < 1e-6F);
 	HeadSelector selector;
 	RobotState upper{};
 	upper.operational = upper.link_up = upper.remote.valid = upper.robot_enabled = true;
@@ -29,6 +32,42 @@ int main()
 	upper.remote.left_y = 0;
 	upper.head_control = select_mode();
 	CHECK(upper.head_control == HeadControl::Slide);
+
+	// Velocity mode sends no homing current, even after a full second at rest.
+	{
+		const auto& board = kTopology[1];
+		RobotControl drive({}, board.motor_roles, board.motor_role_count);
+		gateway::SlaveChannel channel;
+		channel.Configure(board.bindings, board.binding_count, board.motor_count, board.sensor_source);
+		RobotState s = upper;
+		s.dt_s = 0.0006F;
+		s.joint_count = board.motor_count;
+		for (unsigned slot = 10; slot <= 13; ++slot) {
+			s.joints[slot].valid = true;
+			s.joints[slot].feedback_time_ns = s.time_ns;
+		}
+		MotorOutput output{};
+		for (unsigned n = 0; n < 2000; ++n) {
+			s.time_ns += 600000;
+			for (unsigned slot = 10; slot <= 13; ++slot)
+				s.joints[slot].feedback_time_ns = s.time_ns;
+			drive.Step(s, output);
+			for (unsigned slot = 10; slot <= 13; ++slot) CHECK(output.command[slot] == 0);
+		}
+		CHECK(drive.GetSlideStatus().armed && output.enable);
+		wire::Rx rx{};
+		channel.Frame(output, true, true, true, s.time_ns, rx);
+		auto current_word = [&](unsigned bus, unsigned offset) {
+			for (unsigned n = 0; n < rx.can_count[bus]; ++n) {
+				const auto& f = rx.can[bus][n];
+				if (f.id == 0x200 && f.dlc == 8)
+					return int(std::int16_t((f.data[offset] << 8) | f.data[offset + 1]));
+			}
+			return -1;
+		};
+		CHECK(current_word(1, 4) == 0 && current_word(1, 6) == 0);
+		CHECK(current_word(3, 0) == 0 && current_word(3, 2) == 0);
+	}
 
 	// Slide pose uses fixed encoder targets, independent of sticks.
 	{
@@ -58,13 +97,13 @@ int main()
 		lo.remote.gimbal_yaw = hi.remote.left_y = 1;
 		for (int i = 0; i < 3400; ++i) {
 			yaw.pos_total_rad = drive.GimbalTargetRad();
-			yaw.pos_rad = std::remainder(yaw.pos_total_rad, 6.2831853F);
+			yaw.pos_rad = std::remainder(yaw.pos_total_rad, 2 * kDm4310Range.p_max);
 			pitch.pos_total_rad = arm.PitchTargetRad() + top.pitch.offset_rad;
 			tick();
 			CHECK(a.command[1] == 0 && b.command[1] == 0 && b.command[2] == 0);
 		}
-		CHECK(std::fabs(drive.GimbalTargetRad() + 1.093F) < 1e-4F);
-		CHECK(std::fabs(arm.PitchTargetRad() + top.pitch.offset_rad + 0.193F) < 1e-5F);
+		CHECK(std::fabs(yaw.pos_rad - kPickupYawRad) < 1e-4F);
+		CHECK(std::fabs(arm.PitchTargetRad() + top.pitch.offset_rad + 0.280F) < 1e-5F);
 		yaw.pos_total_rad += 0.05F;
 		pitch.pos_total_rad += 0.05F;
 		tick();
@@ -86,7 +125,7 @@ int main()
 			yaw.pos_total_rad = drive.GimbalTargetRad();
 			yaw.pos_rad = std::remainder(yaw.pos_total_rad, 2 * kDm4310Range.p_max);
 		}
-		CHECK(yaw.pos_total_rad > 3.0F && std::fabs(yaw.pos_rad + 1.093F) < 1e-4F);
+		CHECK(yaw.pos_total_rad > 3.0F && std::fabs(yaw.pos_rad - kPickupYawRad) < 1e-4F);
 		lo.robot_enabled = hi.robot_enabled = false;
 		tick();
 		CHECK(a.command[0] == 0 && !b.enable);
@@ -142,11 +181,11 @@ int main()
 		pair.Update(s, 0, 0, cmd);
 		s.joints[11].pos_total_rad = -70.10F;
 		s.joints[12].pos_total_rad = 0.6F;
-		for (int n = 1; n <= 350; ++n) {
-			const float ramp = n * 0.45F;
-			s.joints[10].vel_rad_s = std::min(150.0F, ramp);
+		for (int n = 1; n <= 420; ++n) {
+			const float elapsed = n * s.dt_s;
+			s.joints[10].vel_rad_s = std::min(210.0F, 540.0F * elapsed);
 			s.joints[11].vel_rad_s = -s.joints[10].vel_rad_s;
-			s.joints[13].vel_rad_s = std::min(135.0F, ramp);
+			s.joints[13].vel_rad_s = std::min(135.0F, 450.0F * elapsed);
 			s.joints[12].vel_rad_s = -s.joints[13].vel_rad_s;
 			pair.Update(s, 1, 1, cmd);
 			for (int i = 10; i <= 13; ++i) CHECK(std::fabs(cmd.command[i]) < 0.001F);
@@ -182,11 +221,11 @@ int main()
 						(i == delayed ? j.vel_rad_s * 0.001F : 0);
 				}
 			}
-			pair.Update(s, speed / 150.0F, 0, cmd);
+			pair.Update(s, speed / 210.0F, 0, cmd);
 		};
 		tick(0, 0, 0);
 		for (int n = 1; n <= 250; ++n) {
-			tick(std::min(90.0F, n * 0.45F), 0, n % 2 ? 10 : 11);
+			tick(std::min(90.0F, n * 0.54F), 0, n % 2 ? 10 : 11);
 			CHECK(std::fabs(cmd.command[10]) < 0.001F && std::fabs(cmd.command[11]) < 0.001F);
 		}
 		tick(90, 0.10F, 0);
@@ -289,19 +328,21 @@ int main()
 		CHECK(cmd.command[11] == 0 && cmd.command[13] < 0);
 		tick(0, 0);
 		tick(-1, 1);
-		const float delta = 450 * bench.dt_s;
-		CHECK(std::fabs(cmd.command[11] - delta * (0.05F + 0.08F * bench.dt_s)) < 1e-5F);
-		CHECK(std::fabs(cmd.command[13] - delta * (0.10F + 0.16F * bench.dt_s)) < 1e-5F);
+		const float y_delta = 540 * bench.dt_s;
+		const float x_delta = 450 * bench.dt_s;
+		CHECK(std::fabs(cmd.command[11] - y_delta * (0.05F + 0.08F * bench.dt_s)) < 1e-5F);
+		CHECK(std::fabs(cmd.command[13] - x_delta * (0.10F + 0.16F * bench.dt_s)) < 1e-5F);
 		// Simulate perfect tracking to verify the speed ramp without current saturation.
 		tick(0, 0);
-		for (int i = 1; i <= 1030; ++i) {
-			const auto expected = [&](float max_speed) {
-				return i <= 350 ? std::min(max_speed, i * delta)
-					: std::max(-max_speed, max_speed - (i - 350) * delta);
+		constexpr int reverse_after = 420; // Both axes reach full speed before reversal.
+		for (int i = 1; i <= 3 * reverse_after; ++i) {
+			const auto expected = [&](float max_speed, float delta) {
+				return i <= reverse_after ? std::min(max_speed, i * delta)
+					: std::max(-max_speed, max_speed - (i - reverse_after) * delta);
 			};
-			bench.joints[11].vel_rad_s = expected(150.0F);
-			bench.joints[13].vel_rad_s = expected(135.0F);
-			tick(i <= 350 ? -1 : 1, i <= 350 ? 1 : -1);
+			bench.joints[11].vel_rad_s = expected(210.0F, y_delta);
+			bench.joints[13].vel_rad_s = expected(135.0F, x_delta);
+			tick(i <= reverse_after ? -1 : 1, i <= reverse_after ? 1 : -1);
 			CHECK(std::fabs(cmd.command[11]) < 0.001F && std::fabs(cmd.command[13]) < 0.001F);
 		}
 		tick(0, 0);

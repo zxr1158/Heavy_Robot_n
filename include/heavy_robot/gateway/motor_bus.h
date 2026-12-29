@@ -78,7 +78,7 @@ public:
 	 */
 	void Encode(const MotorOutput& output, bool operational,
 		    bool allow_enable, bool send_commands, std::uint64_t now_ns,
-		    CanBatch& batch);
+		    CanBatch& batch, std::uint8_t dm_ready_mask = 0x0FU);
 
 	std::size_t slot_limit() const { return slot_limit_; }
 
@@ -96,8 +96,7 @@ private:
 		std::int32_t turns = 0;
 		std::uint8_t dm_header = 0U; /* status in high nibble, ID in low */
 		std::uint16_t dm_torque_raw = 0U;
-		std::uint64_t last_dm_enable_ns = 0U;
-		/* CubeMars needs one enable frame, then control frames only. */
+		/* DM startup is complete once enabled or queued. CubeMars may rearm. */
 		bool enable_sent = false;
 	};
 

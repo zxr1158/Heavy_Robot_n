@@ -11,7 +11,7 @@ namespace {
 constexpr float kTwoPi = 6.283185307179586F;
 constexpr std::array<const char*, static_cast<std::size_t>(GantryPhase::None) + 1> kPhaseNames{{
 	"raise_all", "raise_front", "raise_rear", "lower_rear", "lower_front", "lower_all",
-	"retreat", "zero_raise", "-"
+	"retreat", "zero_raise", "latch_raise", "latch_return", "-"
 }};
 
 bool UsesGroup(GantryPhase phase, std::size_t group)
@@ -342,6 +342,44 @@ void Gantry::HandleRequest(const RobotState& robot, GantryRequest request,
 
 void Gantry::BeginPhase(GantryPhase phase, std::uint64_t now_ns)
 {
+	const std::array<float, 2> pose = phase == GantryPhase::ZeroRaise
+		? std::array<float, 2>{{config_.zero_raise_mm, config_.zero_raise_mm}}
+		: config_.targets_mm[static_cast<std::size_t>(phase)];
+	for (std::size_t i = 0; i < kGantryAxes; ++i)
+	{
+		const std::size_t group = i / kGantryGroupAxes;
+		target_[i] = UsesGroup(phase, group) ? pose[group] : reference_[i];
+	}
+	BeginTrajectory(phase, now_ns);
+}
+
+void Gantry::SetLatchRaised(bool raised, std::uint64_t now_ns)
+{
+	const bool lifting = status_.phase == GantryPhase::LatchRaise;
+	const bool adjusting = lifting || status_.phase == GantryPhase::LatchReturn;
+	if (!status_.zeroed || status_.fault != GantryFault::None || raised == lifting ||
+	    (status_.state != GantryState::Holding && !(adjusting && status_.state == GantryState::Moving)))
+		return;
+
+	// Preserve each axis's commanded height even if feedback is still settling.
+	if (!adjusting) latch_base_ = reference_;
+	AxisValues goal = latch_base_;
+	if (raised) {
+		if (!Positive(config_.latch_raise_mm)) return;
+		for (std::size_t i = 0; i < kGantryAxes; ++i) {
+			goal[i] += config_.latch_raise_mm;
+			if (goal[i] > config_.axes[i].max_mm || goal[i] < config_.axes[i].min_mm) {
+				status_.request_result = "latch lift outside travel limits";
+				return;
+			}
+		}
+	}
+	target_ = goal;
+	BeginTrajectory(raised ? GantryPhase::LatchRaise : GantryPhase::LatchReturn, now_ns);
+}
+
+void Gantry::BeginTrajectory(GantryPhase phase, std::uint64_t now_ns)
+{
 	zero_raise_pending_ = false;
 	status_.phase = phase;
 	status_.state = GantryState::Moving;
@@ -351,13 +389,7 @@ void Gantry::BeginPhase(GantryPhase phase, std::uint64_t now_ns)
 	distance_ = 0.0F;
 	phase_start_ = reference_;
 
-	const std::array<float, 2> pose = phase == GantryPhase::ZeroRaise
-		? std::array<float, 2>{{config_.zero_raise_mm, config_.zero_raise_mm}}
-		: config_.targets_mm[static_cast<std::size_t>(phase)];
-	for (std::size_t i = 0; i < kGantryAxes; ++i)
-	{
-		const std::size_t group = i / kGantryGroupAxes;
-		target_[i] = UsesGroup(phase, group) ? pose[group] : phase_start_[i];
+	for (std::size_t i = 0; i < kGantryAxes; ++i) {
 		distance_ = std::max(distance_, std::fabs(target_[i] - phase_start_[i]));
 	}
 }
@@ -612,6 +644,7 @@ const GantrySupport& support, bool allow_motion, MotorOutput& output, bool start
 		bool at_target = progress_mm_ >= distance_;
 		// 下放后腿到位后底盘才可继续后退。
 		const std::size_t arrival_axes = (status_.phase == GantryPhase::ZeroRaise ||
+			status_.phase == GantryPhase::LatchRaise || status_.phase == GantryPhase::LatchReturn ||
 			status_.phase == GantryPhase::LowerRear || status_.phase == GantryPhase::LowerAll)
 			? kGantryAxes : kGantryGroupAxes;
 		for (std::size_t i = 0; at_target && i < arrival_axes; ++i) {

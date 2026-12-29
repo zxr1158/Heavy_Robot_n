@@ -25,8 +25,8 @@ struct FrictionConfig {
 	std::array<float, kFrictionWheelCount> direction{-1.0F, 1.0F};
 	/* PID 参数设置*/
 	PidGains speed_gains{0.05F, 0.001F, 0.0F};
-	float current_limit_a = 15.0F;
-	float integral_limit_a = 3.0F;
+	float current_limit_a = 10.0F;
+	float integral_limit_a = 1.0F;
 	/*
 	 * 速度反馈一阶低通截止频率，Hz；0 关闭。
 	 * 只滤反馈，不滤设定值和输出，避免发射瞬时扰动被抹平。

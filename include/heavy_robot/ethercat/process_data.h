@@ -66,7 +66,7 @@ struct alignas(8) Rx {
 	std::uint32_t ack_seq;      /* 4: last Tx snapshot read */
 	std::uint8_t can_count[4];  /* 8: frames in each channel, 0..4 */
 	std::uint8_t ack_valid;     /* 12: 0 or 1 */
-	std::uint8_t reserved[3];   /* 13: zero */
+	std::uint8_t uart2[3];      /* 13..15: upper board UART2, zero when idle */
 	CanRecord can[4][4];        /* 16: [channel][slot] */
 };
 
@@ -114,6 +114,7 @@ static_assert(sizeof(Tx) == kTxPdoBytes, "Tx PDO layout changed");
 static_assert(offsetof(Rx, ack_seq) == 4U, "Rx ack_seq offset changed");
 static_assert(offsetof(Rx, can_count) == 8U, "Rx can_count offset changed");
 static_assert(offsetof(Rx, ack_valid) == 12U, "Rx ack_valid offset changed");
+static_assert(offsetof(Rx, uart2) == 13U, "Rx UART2 offset changed");
 static_assert(offsetof(Rx, can) == 16U, "Rx CAN block offset changed");
 
 static_assert(offsetof(Tx, command_seq) == 8U, "Tx command_seq offset changed");

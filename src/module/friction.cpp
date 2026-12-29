@@ -45,9 +45,7 @@ void Friction::Configure(const FrictionConfig& config)
 	{
 		pid.Configure(config_.speed_gains, config_.current_limit_a,config_.integral_limit_a);
 	}
-	filtered_rpm_.fill(0.0F);
-	filter_primed_.fill(false);
-	filter_valid_.fill(false);
+	Stop();
 }
 
 void Friction::Stop()
@@ -76,7 +74,7 @@ bool Friction::Update(std::size_t wheel, std::uint32_t switch_position,
 	current_a = 0.0F;
 	if (wheel >= speed_pid_.size()) {return false;}
 	Pid& pid = speed_pid_[wheel];
-	if (config_.speed_rpm <= 0.0F || !(dt_s > 0.0F) || !motor.valid ||
+	if (config_.speed_rpm <= 0.0F || !(dt_s > 0.0F) || !std::isfinite(dt_s) || !motor.valid ||
 	    !std::isfinite(motor.vel_rad_s)) {
 		pid.Reset();
 		filtered_rpm_[wheel] = 0.0F;
@@ -109,11 +107,13 @@ bool Friction::Update(std::size_t wheel, std::uint32_t switch_position,
 	}
 	filter_valid_[wheel] = true;
 
-	if (switch_position == config_.switch_position) 
-	{
-		const float target_rpm =config_.direction[wheel] * config_.speed_rpm;
-		const float pid_current = pid.Step(target_rpm, measured_rpm, dt_s);
-		if (!std::isfinite(pid_current)) {pid.Reset();return false;}
+	if (switch_position == config_.switch_position) {
+		const float direction = config_.direction[wheel];
+		const float pid_current = pid.Step(direction * config_.speed_rpm, measured_rpm, dt_s);
+		if (!std::isfinite(pid_current)) {
+			pid.Reset();
+			return false;
+		}
 		current_a = pid_current;
 		return true;
 	}

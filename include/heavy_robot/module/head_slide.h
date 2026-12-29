@@ -48,7 +48,7 @@ struct HeadSlideConfig {
 	bool sync_enabled = true;
 	std::array<SlideAxisConfig, 2> axes{{
 		// 方向、摇杆输入、摇杆符号、满杆转速、Kp、Ki、积分限幅(A)、电流限幅(A)、加速度(rad/s²)、同步死区、减速阈值、停机阈值(rad)
-		{{+1, -1}, SlideInput::Pitch,  1, 150.0F, 0.05F, 0.08F, 0.30F,  5.0F, 450.0F, 0.10F, 30.0F, 70.0F}, // Y: M10/M11 C610
+		{{+1, -1}, SlideInput::Pitch,  1, 210.0F, 0.05F, 0.08F, 0.30F,  5.0F, 540.0F, 0.10F, 30.0F, 70.0F}, // Y: M10/M11 C610
 		{{+1, -1}, SlideInput::Yaw,   -1, 135.0F, 0.10F, 0.16F, 0.50F, 10.0F, 450.0F, 0.05F, 6.0F, 15.0F}, // X: M12/M13 C620
 	}};
 };

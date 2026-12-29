@@ -20,7 +20,7 @@ constexpr unsigned int kGantrySupportMask = (kGantryUnloaded << 1) - 1U;
 
 enum class GantryPhase : std::size_t {
 	RaiseAll, RaiseFront, RaiseRear, LowerRear, LowerFront, LowerAll, Retreat,
-	ZeroRaise, None
+	ZeroRaise, LatchRaise, LatchReturn, None
 };
 
 enum class GantryState {
@@ -64,7 +64,7 @@ struct GantryConfig {
 		/*右后 --- cubemars*/
 		{-1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 4.0F},
 		/*左后 --- cubemars*/
-		{+1, 1.0F, 187.0F , -10.0F, 240.0F, 40.0F, 4.0F},
+		{+1, 1.0F, 188.0F , -10.0F, 240.0F, 40.0F, 4.0F},
 	}}; // front L/R, rear L/R
 	// 四轴各有独立速度环，顺序与 axes 相同（前左、前右、右后、左后）。
 	// 速度误差按电机轴 rad/s 计算。
@@ -73,16 +73,17 @@ struct GantryConfig {
 	}};//PI增益
 	std::array<std::array<float, 2>, kGantryPhases> targets_mm
 	{{ // front, rear
-		{{207.0F, 207.0F}}, // RaiseAll
+		{{208.0F, 205.0F}}, // RaiseAll
 		{{0.0F, 0.0F}},    // RaiseFront，前组收回零位，后组保持
 		{{0.0F, 4.0F}},   // RaiseRear，后组收至 4 mm，前组保持
-		{{0.0F, 207.0F}},   // LowerRear，后组回到最低点
-		{{207.0F, 0.0F}},   // LowerFront，前组回到最低点
+		{{0.0F, 208.0F}},   // LowerRear，后组回到最低点
+		{{208.0F, 0.0F}},   // LowerFront，前组回到最低点
 		{{20.0F, 20.0F}},   // LowerAll，四轴回到最低点
 		{{0.0F, 0.0F}},   // Retreat，暂定回最低点，待现场确认
 	}};
 	// 确认零点后四轴自动抬升到的目标高度，mm（0 表示留在零点）。
-	float zero_raise_mm = 20.0F;
+	float zero_raise_mm = 30.0F;
+	float latch_raise_mm = 10.0F;
 	float position_kp = 10.0F;          // 1 mm 误差 -> 2 mm/s
 	float pair_sync_kp = 10.0F;
 	float group_sync_kp = 30.0F;
@@ -141,6 +142,7 @@ public:
 	Gantry(const GantryConfig& config, const GantrySlots& slots);
 
 	void Update(const RobotState& robot, GantryRequest request,const GantrySupport& support, bool allow_motion, MotorOutput& output, bool startup_zero = false);
+	void SetLatchRaised(bool raised, std::uint64_t now_ns);
 	void SetDescentStatus(const char* label) { status_.descent = label; }
 	const GantryStatus& Status() const { return status_; }
 
@@ -151,6 +153,7 @@ private:
 	bool Permit(const RobotState& robot, const GantrySupport& support,unsigned int bit) const;
 	void HandleRequest(const RobotState& robot, GantryRequest request,const GantrySupport& support, bool allow_motion, bool feedback_ok);
 	void BeginPhase(GantryPhase phase, std::uint64_t now_ns);
+	void BeginTrajectory(GantryPhase phase, std::uint64_t now_ns);
 	void BeginStop(GantryFault fault, std::uint64_t now_ns);
 	void AdvanceTrajectory(float dt);
 	void AdvanceStop(float dt);
@@ -166,6 +169,7 @@ private:
 	AxisValues shaft_position_{};
 	AxisValues zero_rad_{};
 	AxisValues velocity_{};
+	AxisValues latch_base_{};
 	AxisValues target_{};
 	AxisValues reference_{};
 	AxisValues reference_speed_{};

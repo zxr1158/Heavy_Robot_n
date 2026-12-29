@@ -10,6 +10,7 @@
 
 #include "heavy_robot/diagnostics/can_timing.h"
 #include "heavy_robot/gateway/gateway_link.h"
+#include "heavy_robot/gateway/head_handshake.h"
 #include "heavy_robot/model/robot_state.h"
 #include "heavy_robot/module/gantry.h"
 #include "heavy_robot/module/head_latch.h"
@@ -63,6 +64,7 @@ struct SlaveSnapshot {
 	MotorOutput output{}; /* requested commands before encoding */
 	wire::Rx jog_pdo{}; /* last scheduled jog batch, including empty batches */
 	gateway::GatewayLink::Status gateway{};
+	gateway::HeadHandshakeStatus head_handshake{};
 	MasterLinkInfo link{};
 	std::array<CanTiming, wire::kMaxMotorSlots> timing{};
 	ControlDebug control{};

@@ -330,7 +330,7 @@ void MotorBus::Update(const wire::Tx& tx, bool new_snapshot,
 
 void MotorBus::Encode(const MotorOutput& output, bool operational,
 		      bool allow_enable, bool send_commands,
-		      std::uint64_t now_ns, CanBatch& batch)
+		      std::uint64_t now_ns, CanBatch& batch, std::uint8_t dm_ready_mask)
 {
 	batch.Clear();
 	if (!operational || !send_commands) {
@@ -355,14 +355,16 @@ void MotorBus::Encode(const MotorOutput& output, bool operational,
 		switch (binding.protocol) {
 		case MotorProtocol::DmMit: {
 			const bool request = output.dm_enable_request[binding.slot];
-			// Retry a lost bench enable at most every 50 ms. Send neutral in between.
-			const bool due = !slot.last_dm_enable_ns ||
-			                 now_ns - slot.last_dm_enable_ns >= 50000000ULL;
-			if ((request ? due : !fresh) && allow_enable && !output.inhibited[binding.slot]) {
-				batch.Add(binding.channel,
-					  MakeEnableFrame(binding.control_id));
-				if (request) slot.last_dm_enable_ns = now_ns;
-				break;
+			// One startup attempt per DM slot, even across feedback or OP loss.
+			if (!slot.enable_sent && allow_enable && !output.inhibited[binding.slot] &&
+			    (dm_ready_mask & (1U << binding.channel))) {
+				if (fresh && slot.dm_header == (0x10U | binding.control_id)) {
+					slot.enable_sent = true;
+				} else if (!slot.seen || (fresh && slot.dm_header == binding.control_id)) {
+					slot.enable_sent = batch.Add(binding.channel,
+								     MakeEnableFrame(binding.control_id));
+					break;
+				}
 			}
 			CanFrame frame;
 

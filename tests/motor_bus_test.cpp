@@ -100,5 +100,43 @@ int main()
 		}
 		CHECK(found == 1);
 	}
+	// DM startup: online but disabled, silent, already enabled, and faulted.
+	bus.Configure(kLowerBindings.data(), 4U, 4U);
+	tx = {};
+	tx.can_count[2] = 1;
+	tx.can_count[3] = 2;
+	EncodeRecord({0x12, 8, 0, {0x02}}, tx.can[2][0]);
+	EncodeRecord({0x12, 8, 0, {0x12}}, tx.can[3][0]);
+	EncodeRecord({0x13, 8, 0, {0x83}}, tx.can[3][1]);
+	bus.Update(tx, true, 1U, state);
+	out = {};
+	const std::uint8_t enable[] = {255, 255, 255, 255, 255, 255, 255, 252};
+	auto enabled = [&](unsigned ch, unsigned index) {
+		return index < batch.count[ch] &&
+		       std::memcmp(batch.frames[ch][index].data, enable, 8) == 0;
+	};
+	bus.Encode(out, false, true, true, 2, batch);
+	CHECK(batch.count[2] == 0);
+	bus.Encode(out, true, false, true, 3, batch);
+	CHECK(!enabled(2, 0));
+	out.inhibited.set(1);
+	bus.Encode(out, true, true, true, 4, batch, 1U << 3);
+	CHECK(!enabled(2, 0) && !enabled(3, 0) && !enabled(3, 1));
+	bus.Encode(out, true, true, true, 5, batch);
+	CHECK(enabled(2, 0) && !enabled(2, 1));
+	out.inhibited.reset();
+	tx.can[3][0].data[0] = 0x02;
+	tx.can[3][1].data[0] = 0x03;
+	bus.Update(tx, true, 6, state);
+	bus.Encode(out, true, true, true, 6, batch);
+	CHECK(!enabled(2, 0) && enabled(2, 1));
+	CHECK(!enabled(3, 0) && enabled(3, 1));
+	bus.Encode(out, false, true, true, 7, batch);
+	bus.Encode(out, true, true, true, 200000000U, batch);
+	for (unsigned ch : {2U, 3U})
+		CHECK(batch.count[ch] == 2 && !enabled(ch, 0) && !enabled(ch, 1));
+	bus.Configure(kLowerBindings.data(), 4U, 4U);
+	bus.Encode(out, true, true, true, 200000001U, batch);
+	CHECK(enabled(2, 0) && enabled(2, 1));
 	return 0;
 }

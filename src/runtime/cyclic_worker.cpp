@@ -18,7 +18,9 @@
 #include "heavy_robot/control/launcher_control.h"
 #include "heavy_robot/control/robot_control.h"
 #include "heavy_robot/ethercat/ethercat_master.h"
+#include "heavy_robot/gateway/board_layout.h"
 #include "heavy_robot/gateway/slave_channel.h"
+#include "heavy_robot/gateway/head_handshake.h"
 #include "heavy_robot/model/robot_state.h"
 #include "heavy_robot/runtime/shared_state.h"
 #include "mailbox.h"
@@ -210,6 +212,7 @@ void CyclicWorker::Run()
 	std::size_t pitch_board = master_.slave_count();
 	std::size_t pitch_slot = kMaxJoints;
 	HeadSelector head_selector;
+	gateway::HeadHandshake head_handshake;
 	HeadJog head_jog;
 	wire::Rx jog_pdo{};
 	std::uint32_t vision_sequence = 0U;
@@ -274,6 +277,7 @@ void CyclicWorker::Run()
 		ecrt_domain_process(master_.domain());
 		ecrt_domain_state(master_.domain(), &domain_state);
 
+		unsigned head_heartbeats = 0;
 		/* Read each board's Tx snapshot and decode it. */
 		for (std::size_t s = 0U; s < master_.slave_count(); ++s) 
 		{
@@ -283,7 +287,9 @@ void CyclicWorker::Run()
 
 			RobotState& state = robot_states[s];
 
-			channels[s].Update(tx, now_ns, state);/*拆包现场*/
+			const bool changed = channels[s].Update(tx, now_ns, state);
+			if (changed && s == pitch_board)
+				head_heartbeats = gateway::HeadHandshake::CountHeartbeats(tx);
 
 			for (std::size_t m = 0U; m < runtime.motor_count; ++m) {
 				timing_local[s][m].Sample(state.joints[m].sample_count, now_ns);
@@ -352,10 +358,10 @@ void CyclicWorker::Run()
 		if (pitch_board < master_.slave_count()) {
 			const auto& upper = master_.instance(pitch_board);
 			const auto& link = channels[pitch_board].status();
-			// Both upper friction wheels share CAN1.
+			// Check the friction wheel channels defined in kUpperBindings.
 			head_control = head_selector.Update(robot_states[pitch_board],
 				upper.motor_roles, upper.motor_role_count,
-				link.fresh && (link.can_ready & (1U << 1U)),
+				link.fresh && (link.can_ready & kUpperFrictionMask) == kUpperFrictionMask,
 				control_config_.robot.remote.deadband);
 		}
 
@@ -480,6 +486,13 @@ void CyclicWorker::Run()
 
 			channels[s].Frame(output,robot_states[s].operational,
 					  !stopping, send_commands || (s == drive_board && remote_disabled_now), now_ns,rx);
+			if (s == pitch_board) {
+				const auto& link = channels[s].status();
+				// The head handshake stays on CAN1.
+				const bool enabled = !stopping && !options_.head_test_slot &&
+					link.fresh && (link.can_ready & (1U << 1U));
+				head_handshake.Update(robot_states[s], enabled, head_heartbeats, rx);
+			}
 			if (options_.head_test_slot && s == drive_board && (send_commands || remote_disabled_now))
 				jog_pdo = rx;
 			std::memcpy(master_.domain_data() + runtime.rx_offset,&rx, sizeof(rx));
@@ -502,6 +515,7 @@ void CyclicWorker::Run()
 				if (options_.head_test_slot && s == drive_board)
 					snapshot.jog_pdo = jog_pdo;
 				snapshot.gateway = channels[s].status();
+				if (s == pitch_board) snapshot.head_handshake = head_handshake.status();
 				snapshot.link = base_link;
 				snapshot.link.al_state =
 					runtime.state.al_state;
