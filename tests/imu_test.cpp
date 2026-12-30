@@ -59,6 +59,12 @@ int main()
 		return 1;
 	}
 
+	const auto last_ns = rate_sample.timestamp_ms * 1000000ULL;
+	rate_decoder.Update(rate_sample, last_ns + 5000000ULL, rate_state);
+	if (!rate_state.valid || std::fabs(rate_state.sample_age_ms - 5.0F) > 0.001F) return 1;
+	rate_decoder.Update(rate_sample, last_ns + 50000000ULL, rate_state);
+	if (rate_state.valid) return 1;
+
 	hr::sensors::ImuDecoder pitch_decoder;
 	hr::wire::ImuSample pitch_sample{};
 	hr::ImuState pitch_state{};

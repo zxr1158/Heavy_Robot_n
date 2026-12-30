@@ -114,7 +114,6 @@ struct GantryStatus
 	bool configured = false;/*config正确标识*/
 	bool zeroed = false;/*零点确认*/
 	
-	const char* descent = "-";
 	const char* request_result = "";
 
 	float sync_error_mm = 0.0F;/*同步误差*/
@@ -143,7 +142,6 @@ public:
 
 	void Update(const RobotState& robot, GantryRequest request,const GantrySupport& support, bool allow_motion, MotorOutput& output, bool startup_zero = false);
 	void SetLatchRaised(bool raised, std::uint64_t now_ns);
-	void SetDescentStatus(const char* label) { status_.descent = label; }
 	const GantryStatus& Status() const { return status_; }
 
 private:

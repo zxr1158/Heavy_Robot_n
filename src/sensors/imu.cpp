@@ -237,6 +237,7 @@ bool ImuDecoder::Update(const wire::ImuSample& sample,
 
 	if (have_ && now_ns - last_ns_ < kImuTimeoutNs) {
 		state = decoded_;
+		state.sample_age_ms = static_cast<float>(now_ns - last_ns_) * 1e-6F;
 	} else {
 		state = ImuState{};
 	}

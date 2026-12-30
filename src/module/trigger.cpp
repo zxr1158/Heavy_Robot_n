@@ -55,10 +55,9 @@ bool Trigger::Step(Source source, Command request, const JointState& motor,
 		if (!valid) {phase_ = Phase::Fault;return false;}
 		if (elapsed >= config_.feed_timeout_s) 
 		{
-			phase_ = config_.debug_timeout ? Phase::Hold : Phase::Fault;
-		    phase_start_ns_ = now_ns;
-		    torque_nm = config_.hold_torque_nm;
-			return true;
+			// Timeout latches zero output until the command is released.
+			phase_ = config_.debug_timeout ? Phase::TimedOut : Phase::Fault;
+			return false;
 		}
 	}
 	/*----*/

@@ -112,7 +112,6 @@ struct RemoteState {
 	std::uint32_t left_switch = 0U;
 	/* DR16 right switch (sw[0], the firmware's stop switch). */
 	std::uint32_t stop_switch = 0U;
-	bool stairs_pressed = false;
 	bool stop = false; /* stop switch in its engaged position */
 	bool valid = false;
 };
@@ -129,6 +128,7 @@ struct ImuState {
 	 * difference is mostly hold-and-jump noise.
 	 */
 	float yaw_rate_rad_s = 0.0F;
+	float sample_age_ms = 0.0F; // Time since the host received the last new IMU sample.
 	float pitch_rate_rad_s = 0.0F;
 	/* Body-to-world quaternion (w, x, y, z). */
 	float quat_w = 1.0F;

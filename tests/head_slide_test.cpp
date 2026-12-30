@@ -13,6 +13,30 @@
 int main()
 {
 	using namespace hr;
+	// Both normal control and pickup must respect the absolute cap and lower user limits.
+	CHECK(PitchConfig{}.max_torque_nm == 5.0F);
+	for (float requested : {3.0F, 5.0F, 10.0F}) {
+		for (bool pickup : {false, true}) {
+			PitchConfig config{};
+			config.max_torque_nm = requested;
+			Pitch pitch;
+			pitch.Configure(config);
+			JointState motor{};
+			motor.valid = true;
+			motor.pos_total_rad = config.offset_rad;
+			float torque = 0;
+			const float limit = std::min(requested, 5.0F);
+			for (float direction : {1.0F, -1.0F}) {
+				motor.vel_rad_s = -direction * 4.0F;
+				for (int i = 0; i < 150; ++i) {
+					CHECK(pickup ? pitch.HoldPickup(motor, 0.001F, torque)
+					             : pitch.Update(0, motor, 0.001F, torque));
+					CHECK(std::fabs(torque) <= limit);
+				}
+				CHECK(torque == direction * limit);
+			}
+		}
+	}
 	const RobotControlConfig defaults{};
 	CHECK(std::fabs(defaults.chassis.yaw_zero_rad - defaults.gimbal.pickup_encoder_rad - std::acos(-1.0F)) < 1e-6F);
 	HeadSelector selector;
@@ -106,7 +130,12 @@ int main()
 		CHECK(std::fabs(arm.PitchTargetRad() + top.pitch.offset_rad + 0.280F) < 1e-5F);
 		yaw.pos_total_rad += 0.05F;
 		pitch.pos_total_rad += 0.05F;
+		// Pitch must ramp down from gravity compensation before reversing.
+		const float before = b.command[0];
 		tick();
+		CHECK(a.command[0] < 0 && b.command[0] < before);
+		CHECK(before - b.command[0] <= top.pitch.max_torque_rate_nm_s * hi.dt_s + 1e-5F);
+		for (int i = 0; i < 25; ++i) tick();
 		CHECK(a.command[0] < 0 && b.command[0] < 0);
 		for (int i = 0; i < 11; ++i) tick(false);
 		CHECK(a.command[0] == 0 && b.command[0] == 0);

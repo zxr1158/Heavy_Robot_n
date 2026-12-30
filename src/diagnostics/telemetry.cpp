@@ -85,7 +85,6 @@ void AppendGantry(std::string& out, const hr::GantryStatus& g)
 		  FiniteOrZero(g.sync_error_mm), FiniteOrZero(g.fault_sync_error_mm),
 		  FiniteOrZero(g.fault_position_error_mm), FiniteOrZero(g.fault_velocity_mm_s),
 		  g.feedback_mask, g.request_result);
-	AppendFmt(out, ",\"descent\":\"%s\"", g.descent);
 	const auto append_axes = [&](const char* name, const auto& values) {
 		AppendFmt(out, ",\"%s\":[", name);
 		for (std::size_t i = 0; i < values.size(); ++i) {
@@ -778,9 +777,9 @@ void TelemetryServer::AppendBlocks(std::string& out,
 		  ",{\"kind\":\"imu\",\"roll\":%.2f,"
 		  "\"pitch\":%.2f,\"yaw\":%.2f,"
 		  "\"roll_deg\":%.2f,\"pitch_deg\":%.2f,"
-		  "\"yaw_deg\":%.2f,\"yaw_rate\":%.6g}",
+		  "\"yaw_deg\":%.2f,\"yaw_rate\":%.6g,\"sample_age_ms\":%.3f}",
 		  roll, pitch, yaw, roll * kRadToDeg, pitch * kRadToDeg,
-		  yaw * kRadToDeg, yaw_rate);
+		  yaw * kRadToDeg, yaw_rate, FiniteOrZero(state.imu.sample_age_ms));
 }
 
 } // namespace hr

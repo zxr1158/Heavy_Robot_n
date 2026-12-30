@@ -30,7 +30,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <optional>
 
 #include "heavy_robot/algorithm/pid.h"
 #include "heavy_robot/control/board_control.h"
@@ -45,17 +44,7 @@
 
 namespace hr {
 
-struct DescentConfig {
-	float reverse_m_s = 0.05F;
-	unsigned unload_reverse_ms = 500; // 前腿放下后，在保持期内慢退卸载
-	float rear_threshold_nm = 0.50F; // CubeMars-0 正向力矩
-	float front_threshold_a = 0.20F;
-	unsigned confirm_samples = 5;
-	unsigned search_timeout_ms = 15000;
-};
-
 struct RobotControlConfig {
-	DescentConfig descent{};
 	RemoteTaskConfig remote{};
 	ChassisConfig chassis{};
 	GimbalConfig gimbal{};
@@ -63,9 +52,6 @@ struct RobotControlConfig {
 	/* Chassis follows the head: needs gimbal.mode == Cascade (IMU). */
 	HeadingFollowConfig follow{};
 	PidGains wheel_speed{0.01F, 0.02F, 0.0F};
-	std::array<float, 2> stair_rear_current_a{3.0F, -3.0F}; // signed motor currents: C-2, C-3
-	float stair_forward_m_s = 0.1F; // RaiseFront 保持阶段
-	float stair_rear_limit_a = 5.0F;
 	float wheel_current_limit_a = 20.0F;
 	float wheel_integral_limit_a = 10.0F;
 	GantryConfig gantry{};
@@ -117,32 +103,8 @@ public:
 
 private:
 	void ResetMotion();
-	void DriveStairRear(const RobotState& state, MotorOutput& out);
-	std::array<Pid, 2> stair_rear_pid_{};
-	enum class Search { Off, Rear, Front, Unload, Blocked };
-	struct LegSample {
-		std::uint32_t last = 0;
-		unsigned consecutive = 0;
-	};
-	struct EdgeSearch {
-		Search stage = Search::Off;
-		std::uint64_t start_ns = 0;
-		std::array<LegSample, 2> legs{};
-		bool reverse = false;
-		bool skip_reverse = false;
-	};
-	GantrySlots lift_slots_{};
-	EdgeSearch search_{};
-	void BeginSearch(Search stage, const RobotState& state);
-	GantryRequest SearchEdge(const RobotState& state);
-	bool StepStairs(const RobotState& state, MotorOutput& out);
 	/* Fresh vision mode 0..2, or -1 when vision has no fresh command. */
 	std::int8_t VisionMode(float dt_s);
-	bool next_stair_up_ = true;
-	bool stair_active_ = false;
-	bool switch_released_ = false;
-	bool wheels_coasting_ = false;
-	std::optional<std::uint64_t> holding_since_ns_;
 	RobotControlConfig config_{};
 	RemoteTask task_{};
 	Chassis chassis_{};

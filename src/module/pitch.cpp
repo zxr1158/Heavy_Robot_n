@@ -28,6 +28,7 @@ void Pitch::Configure(const PitchConfig& config)
 	config_ = config;
 	/* Calibration must not turn into NaN in the realtime loop. */
 	config_.stick_rate_rad_s = FiniteOr(std::fabs(config_.stick_rate_rad_s), 0.0F);
+	config_.stick_accel_rad_s2 = FiniteOr(std::fabs(config_.stick_accel_rad_s2), 0.0F);
 	config_.stick_sign = UnitSign(FiniteOr(config_.stick_sign, 1.0F));
 	config_.offset_rad = FiniteOr(config_.offset_rad, 0.0F);
 	config_.min_rad = FiniteOr(config_.min_rad, 0.0F);
@@ -35,7 +36,7 @@ void Pitch::Configure(const PitchConfig& config)
 	if (config_.min_rad > config_.max_rad) {std::swap(config_.min_rad, config_.max_rad);}
 	if (std::fabs(config_.torque_sign) != 1.0F || !std::isfinite(config_.max_torque_nm))
 		config_.max_torque_nm = 0.0F;
-	config_.max_torque_nm = std::min(config_.max_torque_nm, kDm4340Range.t_max);
+	config_.max_torque_nm = std::min({config_.max_torque_nm, PitchConfig::kTorqueLimitNm, kDm4340Range.t_max});
 	config_.gravity_torque_nm = FiniteOr(config_.gravity_torque_nm, 0.0F);
 	config_.gravity_level_rad =FiniteOr(config_.gravity_level_rad, 0.0F);
 	config_.friction_torque_nm = FiniteOr(std::fabs(config_.friction_torque_nm), 0.0F);
@@ -51,6 +52,7 @@ void Pitch::Stop()
 {
 	lqr_.Reset();
 	target_rad_ = 0.0F;
+	manual_rate_ = 0.0F;
 	holding_pickup_ = false;
 	armed_ = false;
 	/* Drop samples queued while stopped; only new samples may act. */
@@ -60,6 +62,7 @@ void Pitch::Stop()
 	vision_active_ = false;
 	vision_was_active_ = false;
 	vision_last_target_rad_ = 0.0F;
+	manual_rate_ = 0.0F;
 }
 
 void Pitch::SetVisionTarget(float pitch_target_rad, bool valid)
@@ -136,18 +139,27 @@ bool Pitch::Update(float stick, const JointState& motor, float dt_s,float& torqu
 		target_rad_ = ClampAngle(mech_rad);
 	}
 
-	float target;
-	if (vision_active)
-	{
-		if (new_sample) {
-			target_rad_ = ClampAngle(mech_rad + vision_target);
-		}
-		target = target_rad_;
-	}
-	else
-	{
-		const float delta = config_.stick_sign * stick *config_.stick_rate_rad_s * dt_s;
-		target = ClampAngle(target_rad_ + delta);
+	float target = target_rad_;
+	if (vision_active) {
+		manual_rate_ = 0;
+		if (new_sample) target = ClampAngle(mech_rad + vision_target);
+	} else {
+		const float request = config_.stick_sign * stick * config_.stick_rate_rad_s;
+		// Do not coast on release or continue in the old direction on reversal.
+		if (request * manual_rate_ <= 0) manual_rate_ = 0;
+		const float accel = config_.stick_accel_rad_s2;
+		const float remaining = request < 0 ? target_rad_ - config_.min_rad
+		                                    : config_.max_rad - target_rad_;
+		// Reserve one cycle of travel before the braking ramp (v² / 2a).
+		const float dv = accel * dt_s;
+		const float stop_rate = std::sqrt(dv * dv + 2 * accel * std::max(0.0F, remaining)) - dv;
+		const float speed = std::min({std::fabs(request), std::fabs(manual_rate_) + dv,
+		                              std::max(0.0F, stop_rate)});
+		manual_rate_ = std::copysign(speed, request);
+		target = ClampAngle(target_rad_ + manual_rate_ * dt_s);
+		// Snap the final sub-encoder increment so a held stick gives zero feedforward.
+		if (speed > 0 && remaining < 1e-6F)
+			target = request < 0 ? config_.min_rad : config_.max_rad;
 	}
 	vision_was_active_ = vision_active;
 	vision_active_ = vision_active;
@@ -159,11 +171,8 @@ bool Pitch::Update(float stick, const JointState& motor, float dt_s,float& torqu
 	}
 	target_rad_ = target;
 
-	float stick_rate = vision_active ? 0.0F : config_.stick_sign * stick * config_.stick_rate_rad_s;
-	// A held stick must not keep driving outwards after the reference saturates.
-	if ((target_rad_ >= config_.max_rad && stick_rate > 0) ||
-	    (target_rad_ <= config_.min_rad && stick_rate < 0)) stick_rate = 0;
-	return PositionTorque(mech_rad, stick_rate, motor, dt_s, torque_nm);
+	if (target_rad_ == config_.min_rad || target_rad_ == config_.max_rad) manual_rate_ = 0;
+	return PositionTorque(mech_rad, manual_rate_, motor, dt_s, torque_nm);
 }
 
 bool Pitch::HoldPickup(const JointState& motor, float dt_s, float& torque_nm)

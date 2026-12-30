@@ -13,8 +13,10 @@ namespace hr {
 
 /* Targets and travel limits use the mechanism angle (encoder - offset_rad). */
 struct PitchConfig {
+	static constexpr float kTorqueLimitNm = 5.0F;
 	/* 摇杆满量程时的目标角速度 */
 	float stick_rate_rad_s = 1.5F;
+	float stick_accel_rad_s2 = 6.0F; // Manual reference ramp and stopping distance
 	/* 摇杆方向 */
 	float stick_sign = 1.0F;
 	/* 力矩方向 */
@@ -29,9 +31,10 @@ struct PitchConfig {
   float max_rad = 0.26F;    /* 实测 +0.29，留 0.03 rad 余量 */
 
 	// J, b, Q_angle, Q_rate, R. Gravity is compensated separately.
-	LqrConfig lqr{0.03F, 0.0F, 22500.0F, 91.0F, 1.0F};
+	// Provisional mid-travel J from pitch_01.csv and pitch_02.csv (0.03970 and 0.05385 kg·m²).
+	LqrConfig lqr{0.047F, 0.0F, 22500.0F, 91.0F, 1.0F};
 	float max_rate_rad_s = 6.0F;
-	float max_torque_nm = 10.0F;
+	float max_torque_nm = kTorqueLimitNm;
 	float max_torque_rate_nm_s = 100.0F; // Includes gravity and friction
 	/* 静摩擦前馈（基于 rate_target 的平滑 tanh 补偿，0 关闭）。 */
 	float friction_torque_nm = 0.22F;
@@ -43,7 +46,7 @@ struct PitchConfig {
 	 * peak is at the horizontal and it falls to zero when the arm is vertical.
 	 * 0 disables the feedforward.
 	 */
-	float gravity_torque_nm = 1.25F;
+	float gravity_torque_nm = 1.96F; // Effective estimate includes possible torque bias.
 	float gravity_level_rad = 0.0F;
 
 	/*
@@ -89,6 +92,7 @@ private:
 	PitchConfig config_{};
 	AxisLqr lqr_{};
 	float target_rad_ = 0.0F;
+	float manual_rate_ = 0.0F;
 	bool armed_ = false;
 
 	/* Vision input, written by another thread, read by the control loop. */

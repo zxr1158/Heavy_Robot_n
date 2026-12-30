@@ -33,15 +33,15 @@ struct GimbalConfig {
 	float max_head_rate_rad_s = 8.0F; /* 角速度目标限制 */
 
 	float torque_sign = 1.0F;         /* 方向*/
-	// J, b, Q_angle, Q_rate, R. Initial model only, not identified on hardware.
-	LqrConfig lqr{0.05F, 0.0F, 576.0F, 1.6F, 1.0F};
-	float max_torque_nm = 4.0F; /*最大扭矩 */
+	// J, b, Q_angle, Q_rate, R. J estimated from yaw_01.csv (kg·m²).
+	LqrConfig lqr{0.0725F, 0.0F, 576.0F, 1.6F, 1.0F};
+	float max_torque_nm = 4.0F;
 	/* 静摩擦前馈（基于 rate_target 的平滑 tanh 补偿，0 关闭）。 */
 	float friction_torque_nm = 0.20F;
 	float friction_rate_rad_s = 0.06F;
 	float max_lead_rad = 0.5F;        /* 满误差 */
 	/* 总力矩变化率上限，N·m/s */
-	float max_torque_rate_nm_s = 30.0F;
+	float max_torque_rate_nm_s = 100.0F; // 4 N·m to zero in 40 ms, pending hardware verification
 
 	/*
 	 * Vision corrections are honoured while refreshed at least this often.
